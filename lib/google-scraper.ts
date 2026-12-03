@@ -110,6 +110,8 @@ async function fetchViaSerpApi(
 
   if (dataId) {
     endpoint += `&data_id=${encodeURIComponent(dataId)}`;
+  } else if (shop.placeId) {
+    endpoint += `&place_id=${encodeURIComponent(shop.placeId)}`;
   } else {
     endpoint += `&q=${encodeURIComponent(shop.name + " " + shop.location)}`;
   }

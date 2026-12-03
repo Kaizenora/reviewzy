@@ -1,18 +1,27 @@
-import { GoogleReview } from "@/types/shop";
+import { GoogleReview, AccessAuditLog } from "@/types/shop";
+
+export interface ServerBusinessRecord {
+  googleConnected?: boolean;
+  googleAccountId?: string;
+  googleLocationId?: string;
+  googleAccessToken?: string;
+  googleRefreshToken?: string;
+  googleTokenExpiry?: string;
+  reportToken?: string;
+  timezone?: string;
+  googleLastSyncedAt?: string;
+  googleLastError?: string | null;
+  googleSyncStatus?: "idle" | "syncing" | "failed" | "success";
+  placeId?: string;
+  accessEnabled?: boolean;
+  accessUpdatedBy?: string | null;
+  accessUpdatedAt?: string | null;
+}
 
 interface ServerStoreData {
-  connections: Record<
-    string,
-    {
-      googleConnected?: boolean;
-      reportToken?: string;
-      timezone?: string;
-      googleLastSyncedAt?: string;
-      googleLastError?: string | null;
-      googleSyncStatus?: "idle" | "syncing" | "failed" | "success";
-    }
-  >;
+  connections: Record<string, ServerBusinessRecord>;
   reviews: Record<string, GoogleReview[]>;
+  auditLogs: Record<string, AccessAuditLog[]>;
 }
 
 function getNodeModules() {
@@ -22,7 +31,14 @@ function getNodeModules() {
     const req = eval("require");
     const fs = req("fs");
     const path = req("path");
-    const dataDir = path.join(process.cwd(), ".data");
+    const os = req("os");
+
+    // In Vercel serverless, process.cwd() (/var/task) is read-only.
+    // Prefer .data locally when writable, otherwise fall back to os.tmpdir().
+    const isVercel = Boolean(process.env.VERCEL);
+    const dataDir = isVercel
+      ? path.join(os.tmpdir(), "reviewzy-data")
+      : path.join(process.cwd(), ".data");
     const storeFile = path.join(dataDir, "reports-data.json");
     return { fs, path, dataDir, storeFile };
   } catch {
@@ -32,21 +48,25 @@ function getNodeModules() {
 
 function ensureStore(): ServerStoreData {
   const nm = getNodeModules();
-  if (!nm) return { connections: {}, reviews: {} };
+  if (!nm) return { connections: {}, reviews: {}, auditLogs: {} };
   try {
     if (!nm.fs.existsSync(nm.dataDir)) {
       nm.fs.mkdirSync(nm.dataDir, { recursive: true });
     }
     if (nm.fs.existsSync(nm.storeFile)) {
       const raw = nm.fs.readFileSync(nm.storeFile, "utf-8");
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      return {
+        connections: parsed.connections || {},
+        reviews: parsed.reviews || {},
+        auditLogs: parsed.auditLogs || {},
+      };
     }
   } catch (err) {
     console.error("Error reading server store:", err);
   }
 
-  const initial: ServerStoreData = { connections: {}, reviews: {} };
-  return initial;
+  return { connections: {}, reviews: {}, auditLogs: {} };
 }
 
 function saveStore(data: ServerStoreData) {
@@ -62,21 +82,14 @@ function saveStore(data: ServerStoreData) {
   }
 }
 
-export function getServerBusinessData(slug: string) {
+export function getServerBusinessData(slug: string): ServerBusinessRecord | null {
   const store = ensureStore();
   return store.connections[slug.toLowerCase()] || null;
 }
 
 export function saveServerBusinessData(
   slug: string,
-  updates: {
-    googleConnected?: boolean;
-    reportToken?: string;
-    timezone?: string;
-    googleLastSyncedAt?: string;
-    googleLastError?: string | null;
-    googleSyncStatus?: "idle" | "syncing" | "failed" | "success";
-  }
+  updates: Partial<ServerBusinessRecord>
 ) {
   const store = ensureStore();
   const key = slug.toLowerCase();
@@ -106,5 +119,18 @@ export function saveServerGoogleReviews(slug: string, reviews: GoogleReview[]) {
   );
 
   store.reviews[key] = merged;
+  saveStore(store);
+}
+
+export function getServerAccessAuditLogs(slug: string): AccessAuditLog[] {
+  const store = ensureStore();
+  return store.auditLogs[slug.toLowerCase()] || [];
+}
+
+export function appendServerAccessAuditLog(slug: string, entry: AccessAuditLog) {
+  const store = ensureStore();
+  const key = slug.toLowerCase();
+  const existing = store.auditLogs[key] || [];
+  store.auditLogs[key] = [entry, ...existing].slice(0, 100);
   saveStore(store);
 }

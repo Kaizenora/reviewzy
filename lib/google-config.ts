@@ -3,51 +3,76 @@
  */
 
 export function isGoogleSyncEnabled(): boolean {
-  // If app's Google Business Profile API access is not approved yet,
-  // the sync stays disabled behind this config flag.
   return process.env.GOOGLE_BUSINESS_API_ENABLED === "true";
 }
 
-export function getGoogleOAuthCredentials() {
-  const clientId = process.env.GOOGLE_CLIENT_ID || "";
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET || "";
+export function getGoogleOAuthCredentials(origin?: string) {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || "").trim();
+  const configuredRedirect = (process.env.GOOGLE_REDIRECT_URI || "").trim();
+
   const redirectUri =
-    process.env.GOOGLE_REDIRECT_URI ||
-    (typeof window !== "undefined"
-      ? `${window.location.origin}/api/google/callback`
+    configuredRedirect ||
+    (origin
+      ? `${origin.replace(/\/$/, "")}/api/google/callback`
       : "https://reviewzy.vercel.app/api/google/callback");
+
+  const missing: string[] = [];
+  if (!clientId) missing.push("GOOGLE_CLIENT_ID");
+  if (!clientSecret) missing.push("GOOGLE_CLIENT_SECRET");
 
   return {
     clientId,
     clientSecret,
     redirectUri,
-    isConfigured: Boolean(clientId && clientSecret),
+    isConfigured: missing.length === 0,
+    missing,
   };
 }
 
-export function buildGoogleAuthUrl(slug: string, token: string): string {
-  const { clientId, redirectUri, isConfigured } = getGoogleOAuthCredentials();
-
-  const statePayload = Buffer.from(
-    JSON.stringify({ slug, token, ts: Date.now() })
-  ).toString("base64");
+export function buildGoogleAuthUrl(
+  slug: string,
+  token: string,
+  origin?: string
+): {
+  ok: boolean;
+  authUrl?: string;
+  redirectUri: string;
+  error?: string;
+  missing?: string[];
+} {
+  const { clientId, redirectUri, isConfigured, missing } =
+    getGoogleOAuthCredentials(origin);
 
   if (!isConfigured) {
-    // If real Google OAuth credentials are not provided in environment,
-    // route to our callback with simulated approval mode so owners can test the flow.
-    return `/api/google/callback?state=${encodeURIComponent(statePayload)}&code=simulated_auth_code`;
+    return {
+      ok: false,
+      redirectUri,
+      missing,
+      error: `Google OAuth is not configured on this server (missing ${missing.join(", ")}). Add these environment variables in Vercel / .env.local and register ${redirectUri} as an Authorized Redirect URI in Google Cloud Console.`,
+    };
   }
+
+  const statePayload = Buffer.from(
+    JSON.stringify({ slug, token, redirectUri, ts: Date.now() }),
+    "utf8"
+  ).toString("base64url");
 
   const scope = "https://www.googleapis.com/auth/business.manage";
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: scope,
+    scope,
     access_type: "offline",
     prompt: "consent",
+    include_granted_scopes: "true",
     state: statePayload,
   });
 
-  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+  return {
+    ok: true,
+    redirectUri,
+    authUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+  };
 }

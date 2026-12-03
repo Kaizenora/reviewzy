@@ -4,6 +4,8 @@ import CustomerReviewFlow from "@/components/CustomerReviewFlow";
 import { getShopBySlug } from "@/lib/supabase";
 import { Metadata } from "next";
 
+export const dynamic = "force-dynamic";
+
 interface Props {
   params: {
     slug: string;
@@ -15,8 +17,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!shop) return { title: "Shop Not Found - Reviewzy" };
 
   return {
-    title: `Review ${shop.name} · Fast Google Review in 30s`,
-    description: `Leave an authentic review for ${shop.name} in ${shop.location} with just a few taps.`,
+    title: `Review ${shop.name} · Reviewzy`,
+    description: `Share your experience with ${shop.name} in ${shop.location}.`,
   };
 }
 

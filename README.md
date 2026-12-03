@@ -22,10 +22,10 @@ Customers scan a table QR code, tap what they liked, and get a natural review dr
 - **Tag chips** — tap `Tasty food`, `Friendly staff`, `Nice ambience` etc. to instantly regenerate the review
 - **Typewriter animation** — smooth 28ms/char typing effect with blinking orange cursor
 - **3 Tone modes** — `Natural` (story paragraph) · `Short` (punchy) · `Hinglish` (desi urban mix)
-- **↻ Change** — rolls a new variation from 50+ hand-crafted templates, zero AI dependency
-- **Fully editable textarea** — customer can tweak any word; shows `Customized` badge when edited
-- **Copy review & open Google** — copies text, fires confetti 🎉, deep-links to Google Maps review URL
-- **QR stand page** — `/r/[slug]/qr` printable table card with official Google "G" badge
+- **New draft** — rolls a new variation from hand-crafted templates, zero external model dependency
+- **Fully editable textarea** — customer can tweak any word; shows `Edited` badge when edited
+- **Copy & open Google** — copies text and deep-links straight to the Google write-a-review dialog
+- **QR standee page** — `/r/[slug]/qr` printable A6/A5 standee card with centered store logo (PDF & PNG)
 - **Multi-tenant** — independent businesses, slugs, logos, keywords, and Google review links
 - **Supabase RLS** — strict row-level security per business
 - **Designed by SG** — branded footer on all customer pages
@@ -42,7 +42,7 @@ Customers scan a table QR code, tap what they liked, and get a natural review dr
 | Confetti | canvas-confetti |
 | QR Codes | qrcode.react (SVG) |
 | Database | Supabase (PostgreSQL + RLS) |
-| Review engine | Built-in synthesizer (50+ templates, zero OpenAI needed) |
+| Review engine | Built-in template synthesizer (guided review drafts) |
 | Deployment | Vercel (auto-deploy on push to `main`) |
 
 ---

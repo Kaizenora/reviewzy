@@ -7,10 +7,15 @@ export interface Shop {
   logoUrl?: string; // Base64 or external URL for custom logo image
   brandColor: string;
   googleReviewUrl: string;
+  placeId?: string; // Google Maps Place ID (ChIJ...)
   whatWentWellTags: string[];
   couldBeBetterTags: string[];
   category?: string;
   createdAt?: string;
+  // Access control (additive, defaults ON)
+  accessEnabled?: boolean;
+  accessUpdatedBy?: string | null;
+  accessUpdatedAt?: string | null;
   // Report & Google Business Connection
   reportToken?: string;
   timezone?: string; // e.g. "Asia/Kolkata"
@@ -23,6 +28,17 @@ export interface Shop {
   googleLastSyncedAt?: string;
   googleLastError?: string | null;
   googleSyncStatus?: "idle" | "syncing" | "failed" | "success";
+}
+
+export interface AccessAuditLog {
+  id: string;
+  businessId?: string;
+  businessSlug: string;
+  businessName: string;
+  previousState: boolean;
+  newState: boolean;
+  changedBy: string;
+  changedAt: string;
 }
 
 export interface GoogleReview {

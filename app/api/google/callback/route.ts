@@ -1,127 +1,171 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateBusinessGoogleSync, getShopBySlug } from "@/lib/supabase";
 import { getGoogleOAuthCredentials } from "@/lib/google-config";
-import { syncBusinessGoogleReviews } from "@/lib/google-sync";
+import {
+  discoverGoogleBusinessLocation,
+  syncBusinessGoogleReviews,
+} from "@/lib/google-sync";
+
+function resolveRequestOrigin(req: NextRequest): string {
+  const forwardedHost = req.headers.get("x-forwarded-host");
+  const forwardedProto = req.headers.get("x-forwarded-proto") || "https";
+  if (forwardedHost) {
+    return `${forwardedProto}://${forwardedHost}`;
+  }
+  return req.nextUrl.origin;
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const code = searchParams.get("code");
   const stateRaw = searchParams.get("state");
   const error = searchParams.get("error");
+  const errorDescription = searchParams.get("error_description");
 
   let slug = "";
   let token = "";
+  let stateRedirectUri = "";
 
   if (stateRaw) {
     try {
-      const decoded = JSON.parse(Buffer.from(stateRaw, "base64").toString("utf8"));
+      // Support both base64url (new) and base64 (legacy)
+      const jsonStr = Buffer.from(stateRaw, "base64url").toString("utf8");
+      const decoded = JSON.parse(jsonStr);
       slug = decoded.slug || "";
       token = decoded.token || "";
+      stateRedirectUri = decoded.redirectUri || "";
     } catch {
-      // Fallback
+      try {
+        const decoded = JSON.parse(Buffer.from(stateRaw, "base64").toString("utf8"));
+        slug = decoded.slug || "";
+        token = decoded.token || "";
+        stateRedirectUri = decoded.redirectUri || "";
+      } catch {
+        // Invalid state
+      }
     }
   }
 
-  const baseUrl = req.nextUrl.origin;
+  const baseUrl = resolveRequestOrigin(req);
 
   if (error || !slug) {
-    console.error("Google OAuth error or missing slug:", error);
+    const errMsg =
+      errorDescription ||
+      error ||
+      "Invalid or expired Google authorization state.";
     const redirectUrl = slug
-      ? `${baseUrl}/report/${slug}?token=${token}&error=${encodeURIComponent(
-          error || "Google authorization was cancelled"
-        )}`
-      : `${baseUrl}/`;
+      ? `${baseUrl}/report/${slug}?token=${encodeURIComponent(token)}&error=${encodeURIComponent(errMsg)}`
+      : `${baseUrl}/?error=${encodeURIComponent(errMsg)}`;
     return NextResponse.redirect(redirectUrl);
   }
 
   const shop = await getShopBySlug(slug);
   if (!shop) {
-    return NextResponse.redirect(`${baseUrl}/`);
-  }
-
-  // Handle simulated / test auth code if real credentials are not set
-  if (code === "simulated_auth_code") {
-    await updateBusinessGoogleSync(slug, {
-      googleConnected: true,
-      googleSyncStatus: "idle",
-      googleLastError: null,
-    });
-    // Immediately perform initial sync so official reviews are ready to view
-    await syncBusinessGoogleReviews(slug);
-
     return NextResponse.redirect(
-      `${baseUrl}/report/${slug}?token=${token || shop.reportToken}&connected=true`
+      `${baseUrl}/?error=${encodeURIComponent("Business not found.")}`
     );
   }
 
-  // Real Google OAuth code exchange
-  const { clientId, clientSecret, redirectUri, isConfigured } = getGoogleOAuthCredentials();
+  if (shop.reportToken && shop.reportToken !== token) {
+    return NextResponse.redirect(
+      `${baseUrl}/report/${slug}?error=${encodeURIComponent("Unauthorized report token.")}`
+    );
+  }
 
-  if (isConfigured && code) {
-    try {
-      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          code,
-          client_id: clientId,
-          client_secret: clientSecret,
-          redirect_uri: redirectUri,
-          grant_type: "authorization_code",
-        }),
-      });
+  if (!code) {
+    return NextResponse.redirect(
+      `${baseUrl}/report/${slug}?token=${encodeURIComponent(token)}&error=${encodeURIComponent(
+        "Missing authorization code returned by Google."
+      )}`
+    );
+  }
 
-      if (!tokenRes.ok) {
-        const errText = await tokenRes.text();
-        console.error("Google token exchange failed:", errText);
-        await updateBusinessGoogleSync(slug, {
-          googleLastError: `Token exchange failed: ${errText}`,
-          googleSyncStatus: "failed",
-        });
+  const { clientId, clientSecret, redirectUri, isConfigured, missing } =
+    getGoogleOAuthCredentials(baseUrl);
 
-        return NextResponse.redirect(
-          `${baseUrl}/report/${slug}?token=${token || shop.reportToken}&error=token_exchange_failed`
-        );
+  if (!isConfigured) {
+    const errMsg = `Google OAuth environment variables missing (${missing.join(", ")}).`;
+    return NextResponse.redirect(
+      `${baseUrl}/report/${slug}?token=${encodeURIComponent(token)}&error=${encodeURIComponent(errMsg)}`
+    );
+  }
+
+  const effectiveRedirectUri = stateRedirectUri || redirectUri;
+
+  try {
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: effectiveRedirectUri,
+        grant_type: "authorization_code",
+      }),
+    });
+
+    if (!tokenRes.ok) {
+      const errText = await tokenRes.text();
+      let friendlyErr = `Google token exchange failed (${tokenRes.status}).`;
+      try {
+        const parsed = JSON.parse(errText);
+        friendlyErr = parsed.error_description || parsed.error || friendlyErr;
+      } catch {
+        // use raw text
       }
 
-      const tokenData = await tokenRes.json();
-      const accessToken = tokenData.access_token;
-      const refreshToken = tokenData.refresh_token;
-      const expiresIn = Number(tokenData.expires_in || 3600);
-      const tokenExpiry = new Date(Date.now() + expiresIn * 1000).toISOString();
-
       await updateBusinessGoogleSync(slug, {
-        googleConnected: true,
-        googleAccessToken: accessToken,
-        googleRefreshToken: refreshToken || shop.googleRefreshToken,
-        googleTokenExpiry: tokenExpiry,
-        googleSyncStatus: "idle",
-        googleLastError: null,
-      });
-
-      await syncBusinessGoogleReviews(slug);
-    } catch (exchangeErr: any) {
-      console.error("OAuth exchange exception:", exchangeErr);
-      await updateBusinessGoogleSync(slug, {
-        googleLastError: exchangeErr?.message || "Token exchange error",
+        googleLastError: friendlyErr,
         googleSyncStatus: "failed",
       });
 
       return NextResponse.redirect(
-        `${baseUrl}/report/${slug}?token=${token || shop.reportToken}&error=exchange_exception`
+        `${baseUrl}/report/${slug}?token=${encodeURIComponent(
+          token || shop.reportToken || ""
+        )}&error=${encodeURIComponent(friendlyErr)}`
       );
     }
-  } else {
-    // If not configured, connect in test mode
+
+    const tokenData = await tokenRes.json();
+    const accessToken = tokenData.access_token;
+    const refreshToken = tokenData.refresh_token;
+    const expiresIn = Number(tokenData.expires_in || 3600);
+    const tokenExpiry = new Date(Date.now() + expiresIn * 1000).toISOString();
+
+    const discovered = await discoverGoogleBusinessLocation(accessToken, shop);
+
     await updateBusinessGoogleSync(slug, {
       googleConnected: true,
+      googleAccessToken: accessToken,
+      googleRefreshToken: refreshToken || shop.googleRefreshToken,
+      googleTokenExpiry: tokenExpiry,
+      googleAccountId: discovered.accountId || shop.googleAccountId,
+      googleLocationId: discovered.locationId || shop.googleLocationId,
       googleSyncStatus: "idle",
-      googleLastError: null,
+      googleLastError: discovered.error || null,
     });
-    await syncBusinessGoogleReviews(slug);
-  }
 
-  return NextResponse.redirect(
-    `${baseUrl}/report/${slug}?token=${token || shop.reportToken}&connected=true`
-  );
+    const syncRes = await syncBusinessGoogleReviews(slug);
+    const reportUrl = new URL(`${baseUrl}/report/${slug}`);
+    reportUrl.searchParams.set("token", token || shop.reportToken || "");
+    reportUrl.searchParams.set("connected", "true");
+    if (!syncRes.success && syncRes.error) {
+      reportUrl.searchParams.set("syncWarning", syncRes.error);
+    }
+
+    return NextResponse.redirect(reportUrl.toString());
+  } catch (exchangeErr: any) {
+    const msg = exchangeErr?.message || "Unexpected error during Google token exchange.";
+    await updateBusinessGoogleSync(slug, {
+      googleLastError: msg,
+      googleSyncStatus: "failed",
+    });
+
+    return NextResponse.redirect(
+      `${baseUrl}/report/${slug}?token=${encodeURIComponent(
+        token || shop.reportToken || ""
+      )}&error=${encodeURIComponent(msg)}`
+    );
+  }
 }

@@ -3,8 +3,9 @@
 @tailwind utilities;
 
 :root {
-  --background: #0B0B0E;
-  --foreground: #F4F4F6;
+  --background: #f8f7f4;
+  --foreground: #181715;
+  --accent: #b85422;
 }
 
 body {
@@ -15,36 +16,31 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Custom scrollbars for dark theme */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #272732;
-  border-radius: 9999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #383848;
-}
-
-@keyframes pulseGlow {
-  0%, 100% {
-    opacity: 0.8;
-    transform: scale(1);
-  }
-  50% {
+@keyframes cursorBlink {
+  0%, 49% {
     opacity: 1;
-    transform: scale(1.05);
+  }
+  50%, 100% {
+    opacity: 0;
   }
 }
 
-.animate-pulse-glow {
-  animation: pulseGlow 2s infinite ease-in-out;
+.typing-cursor {
+  animation: cursorBlink 0.9s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-cursor {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+@media print {
+  @page {
+    margin: 8mm;
+  }
+  body {
+    background: #ffffff !important;
+  }
 }

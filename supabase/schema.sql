@@ -244,3 +244,39 @@ CREATE POLICY "Allow update google reviews"
   ON public.google_reviews
   FOR UPDATE
   USING (true);
+
+-- ==============================================================================
+-- 5. ADDITIVE V2 HARDENING MIGRATION: DIRECT PLACE ID, ACCESS CONTROL & AUDIT LOG
+-- ==============================================================================
+ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS place_id TEXT;
+ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS access_enabled BOOLEAN DEFAULT true NOT NULL;
+ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS access_updated_by TEXT;
+ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS access_updated_at TIMESTAMP WITH TIME ZONE;
+
+CREATE TABLE IF NOT EXISTS public.access_audit_logs (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  business_id UUID REFERENCES public.businesses(id) ON DELETE CASCADE,
+  business_slug TEXT NOT NULL,
+  business_name TEXT NOT NULL,
+  previous_state BOOLEAN NOT NULL,
+  new_state BOOLEAN NOT NULL,
+  changed_by TEXT NOT NULL,
+  changed_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_access_audit_logs_slug ON public.access_audit_logs (business_slug);
+CREATE INDEX IF NOT EXISTS idx_access_audit_logs_changed_at ON public.access_audit_logs (changed_at DESC);
+
+ALTER TABLE public.access_audit_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public can view access audit logs" ON public.access_audit_logs;
+CREATE POLICY "Public can view access audit logs"
+  ON public.access_audit_logs
+  FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS "Allow insert access audit logs" ON public.access_audit_logs;
+CREATE POLICY "Allow insert access audit logs"
+  ON public.access_audit_logs
+  FOR INSERT
+  WITH CHECK (true);
