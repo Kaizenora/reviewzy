@@ -200,7 +200,16 @@ export function generateVariedReview(
   customTags: string[] = [],
   tone: ReviewTone = "standard"
 ): string {
-  const allTags = [...selectedTags, ...customTags].map((t) => t.trim()).filter(Boolean);
+  const seen = new Set<string>();
+  const allTags: string[] = [];
+  for (const raw of [...selectedTags, ...customTags]) {
+    const trimmed = raw.trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed && !seen.has(key)) {
+      seen.add(key);
+      allTags.push(trimmed);
+    }
+  }
   const tags = allTags.length > 0 ? allTags : ["Good service", "Great experience"];
 
   // Shuffle tags slightly for natural human variety

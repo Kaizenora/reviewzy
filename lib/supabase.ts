@@ -25,7 +25,12 @@ async function getSupabase(): Promise<any> {
   if (!supabaseInstance) {
     try {
       const { createClient } = await import("@supabase/supabase-js");
-      supabaseInstance = createClient(supabaseUrl!, supabaseAnonKey!);
+      supabaseInstance = createClient(supabaseUrl!, supabaseAnonKey!, {
+        global: {
+          fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+            fetch(input, { ...init, cache: "no-store" }),
+        },
+      });
     } catch (err) {
       console.warn("Could not load @supabase/supabase-js dynamically:", err);
       return null;
@@ -50,13 +55,16 @@ function getLocalCustomShops(): Shop[] {
 function saveLocalCustomShop(shop: Shop) {
   if (typeof window === "undefined") return;
   try {
-    const existing = getLocalCustomShops().filter((s) => s.slug !== shop.slug);
+    const normalizedSlug = shop.slug.toLowerCase();
+    const existing = getLocalCustomShops().filter(
+      (s) => s.slug.toLowerCase() !== normalizedSlug
+    );
     localStorage.setItem(
       LOCAL_STORAGE_KEY,
-      JSON.stringify([...existing, shop])
+      JSON.stringify([...existing, { ...shop, slug: normalizedSlug }])
     );
   } catch (e) {
-    console.error("Failed to save local shop:", e);
+    console.warn("Local storage quota reached while caching shop:", e);
   }
 }
 
@@ -72,6 +80,10 @@ function deleteLocalCustomShop(slug: string) {
   }
 }
 
+export function buildFallbackReportToken(slug: string, id: string): string {
+  return `tok_${slug.toLowerCase().replace(/[^a-z0-9]/g, "")}_${String(id || "00").slice(0, 6)}`;
+}
+
 export function generateReportToken(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `tok_${crypto.randomUUID().replace(/-/g, "")}`;
@@ -83,6 +95,9 @@ export function generateReportToken(): string {
   }
   return str;
 }
+
+// Tracks whether the connected Supabase businesses table includes extended Google/report columns
+let hasExtendedBusinessColumns: boolean | null = null;
 
 /**
  * Fetch all available businesses / shops
@@ -98,8 +113,12 @@ export async function getAllShops(): Promise<Shop[]> {
         .order("created_at", { ascending: false });
 
       if (!error && data && data.length > 0) {
+        hasExtendedBusinessColumns = Object.prototype.hasOwnProperty.call(
+          data[0],
+          "report_token"
+        );
         return data.map((item: Record<string, unknown>) => {
-          const sSlug = String(item.slug || "");
+          const sSlug = String(item.slug || "").toLowerCase();
           const serverData = getServerBusinessData(sSlug);
           return {
             id: String(item.id || ""),
@@ -109,7 +128,7 @@ export async function getAllShops(): Promise<Shop[]> {
             logoLetter: String(
               item.logo_letter || String(item.name || "M").charAt(0).toUpperCase()
             ),
-            logoUrl: item.logo_url ? String(item.logo_url) : undefined,
+            logoUrl: item.logo_url ? String(item.logo_url).trim() : undefined,
             brandColor: String(item.brand_color || "#E36427"),
             googleReviewUrl: String(item.google_review_url || ""),
             whatWentWellTags: (item.what_went_well_tags as string[]) || [],
@@ -120,7 +139,7 @@ export async function getAllShops(): Promise<Shop[]> {
               serverData?.reportToken ||
               (item.report_token
                 ? String(item.report_token)
-                : `tok_${sSlug.replace(/[^a-z0-9]/g, "")}_${String(item.id || "00").slice(0, 6)}`),
+                : buildFallbackReportToken(sSlug, String(item.id || "00"))),
             timezone: serverData?.timezone || String(item.timezone || "Asia/Kolkata"),
             googleConnected:
               serverData?.googleConnected !== undefined
@@ -168,19 +187,24 @@ export async function getAllShops(): Promise<Shop[]> {
  * Fetch a single business by unique slug
  */
 export async function getShopBySlug(slug: string): Promise<Shop | null> {
+  const normalizedSlug = slug.trim().toLowerCase();
   const sb = await getSupabase();
   if (sb) {
     try {
       const { data, error } = await sb
         .from("businesses")
         .select("*")
-        .eq("slug", slug.toLowerCase())
+        .eq("slug", normalizedSlug)
         .eq("is_active", true)
         .maybeSingle();
 
       if (!error && data) {
         const item = data as Record<string, unknown>;
-        const sSlug = String(item.slug || slug);
+        hasExtendedBusinessColumns = Object.prototype.hasOwnProperty.call(
+          item,
+          "report_token"
+        );
+        const sSlug = String(item.slug || normalizedSlug).toLowerCase();
         const serverData = getServerBusinessData(sSlug);
         return {
           id: String(item.id || ""),
@@ -190,7 +214,7 @@ export async function getShopBySlug(slug: string): Promise<Shop | null> {
           logoLetter: String(
             item.logo_letter || String(item.name || "M").charAt(0).toUpperCase()
           ),
-          logoUrl: item.logo_url ? String(item.logo_url) : undefined,
+          logoUrl: item.logo_url ? String(item.logo_url).trim() : undefined,
           brandColor: String(item.brand_color || "#E36427"),
           googleReviewUrl: String(item.google_review_url || ""),
           whatWentWellTags: (item.what_went_well_tags as string[]) || [],
@@ -201,7 +225,7 @@ export async function getShopBySlug(slug: string): Promise<Shop | null> {
             serverData?.reportToken ||
             (item.report_token
               ? String(item.report_token)
-              : `tok_${sSlug.replace(/[^a-z0-9]/g, "")}_${String(item.id || "00").slice(0, 6)}`),
+              : buildFallbackReportToken(sSlug, String(item.id || "00"))),
           timezone: serverData?.timezone || String(item.timezone || "Asia/Kolkata"),
           googleConnected:
             serverData?.googleConnected !== undefined
@@ -232,17 +256,17 @@ export async function getShopBySlug(slug: string): Promise<Shop | null> {
 
   // Check custom local shops
   const custom = getLocalCustomShops().find(
-    (s) => s.slug.toLowerCase() === slug.toLowerCase()
+    (s) => s.slug.toLowerCase() === normalizedSlug
   );
   if (custom) {
-    const serverData = getServerBusinessData(slug);
+    const serverData = getServerBusinessData(normalizedSlug);
     return serverData ? { ...custom, ...serverData } : custom;
   }
 
   // Fallback to presets
-  const def = getShopBySlugFromDefaults(slug);
+  const def = getShopBySlugFromDefaults(normalizedSlug);
   if (def) {
-    const serverData = getServerBusinessData(slug);
+    const serverData = getServerBusinessData(normalizedSlug);
     if (serverData) {
       return {
         ...def,
@@ -271,18 +295,21 @@ export async function getShopBySlug(slug: string): Promise<Shop | null> {
  * Save or create a new tenant business
  */
 export async function saveShop(shop: Shop): Promise<Shop> {
+  const normalizedSlug = shop.slug.trim().toLowerCase();
   const token = shop.reportToken || generateReportToken();
   const tz = shop.timezone || "Asia/Kolkata";
   const shopWithDefaults: Shop = {
     ...shop,
+    slug: normalizedSlug,
+    logoUrl: shop.logoUrl ? shop.logoUrl.trim() : undefined,
     reportToken: token,
     timezone: tz,
     googleConnected: Boolean(shop.googleConnected),
     googleSyncStatus: shop.googleSyncStatus || "idle",
   };
 
-  // Always persist server-side in file-backed store
-  saveServerBusinessData(shopWithDefaults.slug, {
+  // Persist server-side in file-backed store when running on Node
+  saveServerBusinessData(normalizedSlug, {
     googleConnected: shopWithDefaults.googleConnected,
     reportToken: shopWithDefaults.reportToken,
     timezone: shopWithDefaults.timezone,
@@ -293,19 +320,23 @@ export async function saveShop(shop: Shop): Promise<Shop> {
 
   const sb = await getSupabase();
   if (sb) {
-    try {
+    const basePayload = {
+      slug: normalizedSlug,
+      name: shopWithDefaults.name,
+      location: shopWithDefaults.location,
+      logo_letter: shopWithDefaults.logoLetter,
+      logo_url: shopWithDefaults.logoUrl || null,
+      brand_color: shopWithDefaults.brandColor,
+      google_review_url: shopWithDefaults.googleReviewUrl,
+      what_went_well_tags: shopWithDefaults.whatWentWellTags,
+      could_be_better_tags: shopWithDefaults.couldBeBetterTags,
+      category: shopWithDefaults.category || "General",
+      is_active: true,
+    };
+
+    if (hasExtendedBusinessColumns === true) {
       const dbPayload = {
-        slug: shopWithDefaults.slug.toLowerCase(),
-        name: shopWithDefaults.name,
-        location: shopWithDefaults.location,
-        logo_letter: shopWithDefaults.logoLetter,
-        logo_url: shopWithDefaults.logoUrl || null,
-        brand_color: shopWithDefaults.brandColor,
-        google_review_url: shopWithDefaults.googleReviewUrl,
-        what_went_well_tags: shopWithDefaults.whatWentWellTags,
-        could_be_better_tags: shopWithDefaults.couldBeBetterTags,
-        category: shopWithDefaults.category || "General",
-        is_active: true,
+        ...basePayload,
         report_token: shopWithDefaults.reportToken,
         timezone: shopWithDefaults.timezone,
         google_connected: shopWithDefaults.googleConnected,
@@ -325,44 +356,47 @@ export async function saveShop(shop: Shop): Promise<Shop> {
         .select()
         .single();
 
-      if (error) {
-        // Fallback upsert with base schema columns if new columns are not yet in Supabase schema
-        const basePayload = {
-          slug: shopWithDefaults.slug.toLowerCase(),
-          name: shopWithDefaults.name,
-          location: shopWithDefaults.location,
-          logo_letter: shopWithDefaults.logoLetter,
-          logo_url: shopWithDefaults.logoUrl || null,
-          brand_color: shopWithDefaults.brandColor,
-          google_review_url: shopWithDefaults.googleReviewUrl,
-          what_went_well_tags: shopWithDefaults.whatWentWellTags,
-          could_be_better_tags: shopWithDefaults.couldBeBetterTags,
-          category: shopWithDefaults.category || "General",
-          is_active: true,
-        };
-
-        const { data: baseData } = await sb
-          .from("businesses")
-          .upsert(basePayload as any, { onConflict: "slug" })
-          .select()
-          .single();
-
-        const item = baseData as Record<string, unknown> | null;
-        const finalShop = { ...shopWithDefaults, id: String(item?.id || shopWithDefaults.id) };
-        saveLocalCustomShop(finalShop);
-        return finalShop;
-      } else if (data) {
+      if (!error && data) {
         const item = data as Record<string, unknown>;
-        const finalShop = { ...shopWithDefaults, id: String(item.id || shopWithDefaults.id) };
+        const finalShop: Shop = {
+          ...shopWithDefaults,
+          id: String(item.id || shopWithDefaults.id),
+          logoUrl: item.logo_url ? String(item.logo_url) : shopWithDefaults.logoUrl,
+          reportToken: item.report_token
+            ? String(item.report_token)
+            : buildFallbackReportToken(normalizedSlug, String(item.id || "00")),
+        };
         saveLocalCustomShop(finalShop);
         return finalShop;
       }
-    } catch (err) {
-      console.error("Failed to save to Supabase:", err);
+      hasExtendedBusinessColumns = false;
+    }
+
+    const { data: baseData, error: baseError } = await sb
+      .from("businesses")
+      .upsert(basePayload as any, { onConflict: "slug" })
+      .select()
+      .single();
+
+    if (baseError) {
+      throw new Error(baseError.message || "Failed to save business to database");
+    }
+
+    if (baseData) {
+      const item = baseData as Record<string, unknown>;
+      const finalId = String(item.id || shopWithDefaults.id);
+      const finalShop: Shop = {
+        ...shopWithDefaults,
+        id: finalId,
+        logoUrl: item.logo_url ? String(item.logo_url) : shopWithDefaults.logoUrl,
+        reportToken: buildFallbackReportToken(normalizedSlug, finalId),
+      };
+      saveLocalCustomShop(finalShop);
+      return finalShop;
     }
   }
 
-  // Fallback to local storage
+  // Fallback to local storage only when Supabase is not configured
   saveLocalCustomShop(shopWithDefaults);
   return shopWithDefaults;
 }
@@ -428,8 +462,8 @@ export async function getGoogleReviews(businessSlug: string): Promise<GoogleRevi
           createdAt: String(r.created_at || ""),
         }));
       }
-    } catch (err) {
-      console.warn("Supabase getGoogleReviews failed, falling back:", err);
+    } catch {
+      // google_reviews table may not exist yet
     }
   }
 
@@ -444,6 +478,51 @@ export async function getGoogleReviews(businessSlug: string): Promise<GoogleRevi
   return Array.from(map.values()).sort(
     (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
   );
+}
+
+/**
+ * Fetch Reviewzy customer review drafts logged in review_logs for a given business
+ */
+export async function getReviewLogsAsReportItems(businessSlug: string): Promise<GoogleReview[]> {
+  const slug = businessSlug.toLowerCase();
+  const sb = await getSupabase();
+  if (!sb) return [];
+
+  try {
+    const { data, error } = await sb
+      .from("review_logs")
+      .select("*")
+      .eq("business_slug", slug)
+      .order("created_at", { ascending: false })
+      .limit(200);
+
+    if (error || !Array.isArray(data)) return [];
+
+    return data.map((row: Record<string, unknown>, idx: number) => {
+      const tags = Array.isArray(row.selected_tags)
+        ? (row.selected_tags as string[]).filter(Boolean)
+        : [];
+      const toneLabel = row.tone ? String(row.tone) : "standard";
+      const label =
+        tags.length > 0
+          ? `Customer draft · ${tags.slice(0, 2).join(", ")}`
+          : `Customer draft (${toneLabel})`;
+
+      return {
+        id: String(row.id || `log_${idx}`),
+        businessId: String(row.business_id || ""),
+        businessSlug: slug,
+        googleReviewId: `reviewzy_log_${String(row.id || idx)}`,
+        stars: Number(row.rating || 5),
+        text: String(row.review_text || ""),
+        authorName: label,
+        postedAt: String(row.created_at || new Date().toISOString()),
+        createdAt: String(row.created_at || ""),
+      };
+    });
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -474,15 +553,11 @@ export async function saveGoogleReviews(reviews: GoogleReview[]): Promise<boolea
         posted_at: r.postedAt,
       }));
 
-      const { error } = await sb
+      await sb
         .from("google_reviews")
         .upsert(dbPayload, { onConflict: "business_slug,google_review_id" });
-
-      if (error) {
-        console.warn("Supabase google_reviews upsert notice:", error.message);
-      }
-    } catch (err) {
-      console.warn("Supabase saveGoogleReviews notice:", err);
+    } catch {
+      // Ignore when google_reviews table is not provisioned
     }
   }
 

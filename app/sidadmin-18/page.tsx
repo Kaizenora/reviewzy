@@ -7,6 +7,7 @@ import {
   saveShop,
   deleteShop,
   generateReportToken,
+  isSupabaseConfigured,
 } from "@/lib/supabase";
 import { DEFAULT_SHOPS } from "@/lib/default-shops";
 import Link from "next/link";
@@ -24,7 +25,23 @@ import {
   Upload,
   X,
   BarChart3,
+  Download,
+  FileDown,
 } from "lucide-react";
+import { QRCodeCanvas } from "qrcode.react";
+import { ShopMark, DesignedBySG, Wordmark } from "@/components/ui";
+import { LuxuryQrCard } from "@/components/LuxuryQrCard";
+import {
+  QrCardMode,
+  LEGACY_CLASSIC_SLUGS,
+  getSavedQrCardMode,
+  saveQrCardMode,
+} from "@/lib/qr-preferences";
+import {
+  optimizeLogoFile,
+  downloadLuxuryQrPng,
+  downloadLuxuryQrPdfA5,
+} from "@/lib/qr-card-export";
 
 export default function PrivateAdminPage() {
   const [shops, setShops] = useState<Shop[]>(DEFAULT_SHOPS);
@@ -34,12 +51,14 @@ export default function PrivateAdminPage() {
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [copiedReportSlug, setCopiedReportSlug] = useState<string | null>(null);
   const [copiedSchema, setCopiedSchema] = useState(false);
+  const [origin, setOrigin] = useState("https://reviewzy.vercel.app");
 
   // Shop form state
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
   const [slug, setSlug] = useState("");
   const [googleReviewUrl, setGoogleReviewUrl] = useState("");
+  const [googleUrlEditedManually, setGoogleUrlEditedManually] = useState(false);
   const [brandColor, setBrandColor] = useState("#E36427");
   const [logoLetter, setLogoLetter] = useState("M");
   const [logoUrl, setLogoUrl] = useState<string>("");
@@ -47,50 +66,103 @@ export default function PrivateAdminPage() {
     "Tasty food, Friendly staff, Quick service, Nice ambience, Clean place"
   );
   const [category, setCategory] = useState("Cafe & Restaurant");
+  const [formCardMode, setFormCardMode] = useState<QrCardMode>("dark");
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+
+  // Admin QR Card preview modal state
+  const [qrPreviewShop, setQrPreviewShop] = useState<Shop | null>(null);
+  const [qrPreviewMode, setQrPreviewMode] = useState<QrCardMode>("dark");
+  const [qrPrefsMap, setQrPrefsMap] = useState<Record<string, QrCardMode>>({});
+  const [exportingQr, setExportingQr] = useState<"png" | "pdf" | null>(null);
+  const [exportQrError, setExportQrError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const hiddenQrCanvasRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      setOrigin(window.location.origin);
+    }
     loadShops();
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (qrPreviewShop) setQrPreviewShop(null);
+        else if (isModalOpen) setIsModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isModalOpen, qrPreviewShop]);
 
   async function loadShops() {
     setLoading(true);
     const data = await getAllShops();
     setShops(data);
+    const nextPrefs: Record<string, QrCardMode> = {};
+    data.forEach((s) => {
+      nextPrefs[s.slug.toLowerCase()] = getSavedQrCardMode(s.slug);
+    });
+    setQrPrefsMap(nextPrefs);
     setLoading(false);
   }
 
-  // Open modal for new shop
   const handleOpenCreateModal = () => {
     setEditingShopSlug(null);
     setName("");
     setLocation("");
     setSlug("");
     setGoogleReviewUrl("");
-    setBrandColor("#E36427");
-    setLogoLetter("M");
+    setGoogleUrlEditedManually(false);
+    setBrandColor("#D4A853");
+    setLogoLetter("R");
     setLogoUrl("");
     setWhatWentWellStr(
       "Tasty food, Friendly staff, Quick service, Nice ambience, Clean place"
     );
     setCategory("Cafe & Restaurant");
+    setFormCardMode("dark");
+    setFormError(null);
     setIsModalOpen(true);
   };
 
-  // Open modal for editing existing shop
   const handleOpenEditModal = (shop: Shop) => {
     setEditingShopSlug(shop.slug);
     setName(shop.name);
     setLocation(shop.location);
     setSlug(shop.slug);
     setGoogleReviewUrl(shop.googleReviewUrl);
-    setBrandColor(shop.brandColor || "#E36427");
+    setGoogleUrlEditedManually(true);
+    setBrandColor(shop.brandColor || "#D4A853");
     setLogoLetter(shop.logoLetter || shop.name.charAt(0).toUpperCase());
     setLogoUrl(shop.logoUrl || "");
     setWhatWentWellStr(shop.whatWentWellTags?.join(", ") || "");
     setCategory(shop.category || "General");
+    setFormCardMode(getSavedQrCardMode(shop.slug));
+    setFormError(null);
     setIsModalOpen(true);
+  };
+
+  const handleOpenQrPreview = (shop: Shop) => {
+    const savedMode = getSavedQrCardMode(shop.slug);
+    setQrPreviewShop(shop);
+    setQrPreviewMode(savedMode);
+    setExportQrError(null);
+  };
+
+  const handleChangePreviewMode = (mode: QrCardMode) => {
+    if (!qrPreviewShop) return;
+    setQrPreviewMode(mode);
+    saveQrCardMode(qrPreviewShop.slug, mode);
+    setQrPrefsMap((prev) => ({
+      ...prev,
+      [qrPreviewShop.slug.toLowerCase()]: mode,
+    }));
+    setExportQrError(null);
   };
 
   const handleNameChange = (val: string) => {
@@ -101,77 +173,107 @@ export default function PrivateAdminPage() {
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "");
       setSlug(autoSlug);
-      setLogoLetter(val.charAt(0).toUpperCase() || "M");
-      if (!googleReviewUrl) {
+      setLogoLetter(val.trim().charAt(0).toUpperCase() || "R");
+      if (!googleUrlEditedManually) {
         setGoogleReviewUrl(
-          `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-            val + " " + location
-          )}`
+          val.trim()
+            ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                `${val.trim()} ${location.trim()}`.trim()
+              )}`
+            : ""
         );
       }
     }
   };
 
-  // Handle image upload from computer (Base64)
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLocationChange = (val: string) => {
+    setLocation(val);
+    if (!editingShopSlug && !googleUrlEditedManually && name.trim()) {
+      setGoogleReviewUrl(
+        `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+          `${name.trim()} ${val.trim()}`.trim()
+        )}`
+      );
+    }
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        alert("Image must be smaller than 3MB");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setLogoUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    setFormError(null);
+    setUploadingLogo(true);
+    try {
+      const optimizedDataUrl = await optimizeLogoFile(file);
+      setLogoUrl(optimizedDataUrl);
+    } catch (err: any) {
+      setFormError(err?.message || "Failed to process image.");
+    } finally {
+      setUploadingLogo(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
   const handleSaveShop = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !slug) return;
+    setFormError(null);
+    const cleanSlug = (editingShopSlug || slug)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-|-$/g, "");
+    if (!name.trim() || !cleanSlug) {
+      setFormError("Business name and URL slug are required.");
+      return;
+    }
 
-    const targetSlug = editingShopSlug || slug.trim();
-    const existingShop = shops.find((s) => s.slug === targetSlug);
+    setSaving(true);
+    try {
+      const existingShop = shops.find((s) => s.slug.toLowerCase() === cleanSlug);
+      const shopPayload: Shop = {
+        id: editingShopSlug
+          ? existingShop?.id || `shop_${Date.now()}`
+          : `shop_${Date.now()}`,
+        slug: cleanSlug,
+        name: name.trim(),
+        location: location.trim() || "Local Branch",
+        logoLetter: logoLetter.trim() || name.trim().charAt(0).toUpperCase(),
+        logoUrl: logoUrl.trim() || undefined,
+        brandColor,
+        googleReviewUrl:
+          googleReviewUrl.trim() ||
+          `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+            `${name.trim()} ${location.trim()}`.trim()
+          )}`,
+        whatWentWellTags: whatWentWellStr
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+        couldBeBetterTags: [],
+        category: category.trim() || "General",
+        createdAt: existingShop?.createdAt || new Date().toISOString(),
+        reportToken: existingShop?.reportToken || generateReportToken(),
+        timezone: existingShop?.timezone || "Asia/Kolkata",
+        googleConnected: existingShop?.googleConnected || false,
+        googleSyncStatus: existingShop?.googleSyncStatus || "idle",
+        googleLastSyncedAt: existingShop?.googleLastSyncedAt,
+        googleLastError: existingShop?.googleLastError,
+      };
 
-    const shopPayload: Shop = {
-      id: editingShopSlug
-        ? existingShop?.id || `shop_${Date.now()}`
-        : `shop_${Date.now()}`,
-      slug: targetSlug,
-      name: name.trim(),
-      location: location.trim() || "Local Branch",
-      logoLetter: logoLetter || name.charAt(0).toUpperCase(),
-      logoUrl: logoUrl.trim() || undefined,
-      brandColor,
-      googleReviewUrl:
-        googleReviewUrl.trim() ||
-        `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-          name + " " + location
-        )}`,
-      whatWentWellTags: whatWentWellStr
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean),
-      couldBeBetterTags: [],
-      category,
-      createdAt: existingShop?.createdAt || new Date().toISOString(),
-      reportToken: existingShop?.reportToken || generateReportToken(),
-      timezone: existingShop?.timezone || "Asia/Kolkata",
-      googleConnected: existingShop?.googleConnected || false,
-      googleSyncStatus: existingShop?.googleSyncStatus || "idle",
-      googleLastSyncedAt: existingShop?.googleLastSyncedAt,
-      googleLastError: existingShop?.googleLastError,
-    };
-
-    await saveShop(shopPayload);
-    await loadShops();
-    setIsModalOpen(false);
+      const saved = await saveShop(shopPayload);
+      saveQrCardMode(saved.slug, formCardMode);
+      await loadShops();
+      setIsModalOpen(false);
+    } catch (err: any) {
+      setFormError(
+        err?.message || "Could not save business. Check connection and try again."
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDeleteShop = async (shopSlug: string) => {
-    if (confirm(`Are you sure you want to delete this business?`)) {
+    if (confirm("Are you sure you want to delete this business?")) {
       await deleteShop(shopSlug);
       await loadShops();
     }
@@ -242,137 +344,505 @@ CREATE POLICY "Public can view review logs" ON public.review_logs FOR SELECT USI
     setTimeout(() => setCopiedSchema(false), 2500);
   };
 
+  const handleDownloadPreviewPng = async () => {
+    if (!qrPreviewShop || (qrPreviewMode !== "dark" && qrPreviewMode !== "light")) return;
+    const qrCanvas = hiddenQrCanvasRef.current?.querySelector("canvas");
+    if (!qrCanvas) return;
+    setExportingQr("png");
+    setExportQrError(null);
+    try {
+      await downloadLuxuryQrPng(qrPreviewShop, qrPreviewMode, qrCanvas);
+    } catch (err: any) {
+      setExportQrError(err?.message || "Failed to export PNG.");
+    } finally {
+      setExportingQr(null);
+    }
+  };
+
+  const handleDownloadPreviewPdf = async () => {
+    if (!qrPreviewShop || (qrPreviewMode !== "dark" && qrPreviewMode !== "light")) return;
+    const qrCanvas = hiddenQrCanvasRef.current?.querySelector("canvas");
+    if (!qrCanvas) return;
+    setExportingQr("pdf");
+    setExportQrError(null);
+    try {
+      await downloadLuxuryQrPdfA5(qrPreviewShop, qrPreviewMode, qrCanvas);
+    } catch (err: any) {
+      setExportQrError(err?.message || "Failed to export A5 PDF.");
+    } finally {
+      setExportingQr(null);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[#0B0B0E] text-zinc-100 py-8 px-4 font-sans">
-      <div className="max-w-5xl mx-auto">
-        {/* HEADER */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8 pb-6 border-b border-[#22222E]">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-xl font-extrabold tracking-tight text-white">
-                Reviewzy
-              </span>
-              <span className="bg-[#E36427]/20 text-[#FF7A38] border border-[#E36427]/30 text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                Private Admin Panel
-              </span>
-            </div>
-            <p className="text-xs text-zinc-400 font-medium">
-              Click &ldquo;Edit Details &amp; Logo&rdquo; on any card below to change logos, keywords, location, and Google Maps links.
-            </p>
-          </div>
-
+    <div className="min-h-[100dvh] bg-paper-100">
+      {/* TOP BAR */}
+      <header className="border-b border-line bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              target="_blank"
-              className="text-xs font-semibold text-zinc-300 hover:text-white px-3.5 py-2 rounded-full border border-[#272736] bg-[#14141C] hover:bg-[#1D1D28] flex items-center gap-1.5 transition-colors"
-            >
+            <Wordmark />
+            <span className="pill pill-gold">Admin</span>
+          </div>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <Link href="/" target="_blank" className="btn btn-secondary btn-sm flex-1 sm:flex-initial">
               <span>Preview Customer App</span>
-              <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
+              <ExternalLink className="h-3.5 w-3.5 text-ink-500" />
             </Link>
-
-            <button
-              onClick={handleOpenCreateModal}
-              className="bg-[#E36427] hover:bg-[#D4561B] text-white text-xs font-bold px-5 py-2.5 rounded-full flex items-center gap-1.5 shadow-button transition-all"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create New Business</span>
+            <button onClick={handleOpenCreateModal} className="btn btn-primary btn-sm flex-1 sm:flex-initial">
+              <Plus className="h-4 w-4" />
+              <span>New Business</span>
             </button>
           </div>
         </div>
+      </header>
 
-        {/* SUPABASE CLOUD SYNC BANNER */}
-        <div className="mb-6 p-5 rounded-2xl bg-[#14141C] border border-[#262634] shadow-md">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-emerald-950/60 border border-emerald-500/30 text-emerald-400 flex items-center justify-center flex-shrink-0 mt-0.5 shadow-sm">
-                <Database className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-white">
-                    Supabase Connected &amp; Synced
-                  </span>
-                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                </div>
-                <p className="text-xs text-zinc-400 mt-1 max-w-xl leading-relaxed">
-                  Connected to <code className="text-zinc-200 bg-[#1D1D2A] px-1.5 py-0.5 rounded">wrfqhxbedrgwqyizbsut.supabase.co</code>. Tables <code className="text-zinc-200 bg-[#1D1D2A] px-1.5 py-0.5 rounded">businesses</code> and <code className="text-zinc-200 bg-[#1D1D2A] px-1.5 py-0.5 rounded">review_logs</code> are active with real-time multi-tenant sync!
-                </p>
-              </div>
+      <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6 sm:py-10">
+        {/* CONNECTION STATUS */}
+        <div className="card mb-8 flex animate-rise flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center sm:p-5">
+          <div className="flex min-w-0 items-start gap-3.5">
+            <div
+              className={`mt-0.5 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border ${
+                isSupabaseConfigured
+                  ? "border-ok-line bg-ok-bg text-ok-fg"
+                  : "border-warn-line bg-warn-bg text-warn-fg"
+              }`}
+            >
+              <Database className="h-5 w-5" />
             </div>
-
-            <button
-              type="button"
-              onClick={handleCopySchema}
-              className="text-xs font-bold text-zinc-200 bg-[#1A1A24] hover:bg-[#242432] border border-[#2D2D3E] px-4 py-2.5 rounded-full flex items-center gap-1.5 self-start md:self-center transition-colors whitespace-nowrap shadow-sm"
-            >
-              {copiedSchema ? (
-                <>
-                  <Check className="w-4 h-4 text-emerald-400 stroke-[2.5]" />
-                  <span className="text-emerald-400 font-extrabold">Copied SQL Schema!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-4 h-4 text-[#E36427]" />
-                  <span>Copy Supabase SQL Schema</span>
-                </>
-              )}
-            </button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-ink">
+                  {isSupabaseConfigured ? "Database Synced" : "Local Storage Mode"}
+                </span>
+                <span className={`pill py-0 ${isSupabaseConfigured ? "pill-ok" : "pill-warn"}`}>
+                  <span className="dot" />
+                  {isSupabaseConfigured ? "Live" : "Offline"}
+                </span>
+              </div>
+              <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500">
+                {isSupabaseConfigured
+                  ? "Changes save directly to your multi-tenant Supabase database and apply immediately to QR scans."
+                  : "Supabase credentials are not configured in this environment. Shops are saved locally in this browser."}
+              </p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={handleCopySchema}
+            className="btn btn-secondary btn-sm self-start sm:self-center"
+          >
+            {copiedSchema ? (
+              <>
+                <Check className="h-4 w-4 text-ok-fg" strokeWidth={2.5} />
+                <span className="text-ok-fg">Copied SQL Schema</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4 text-ink-500" />
+                <span>Copy SQL Schema</span>
+              </>
+            )}
+          </button>
         </div>
 
-        {/* CREATE / EDIT SHOP MODAL */}
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
-            <div className="bg-[#14141C] text-zinc-100 rounded-3xl border border-[#2A2A3C] p-6 max-w-xl w-full shadow-2xl my-8 animate-fadeIn max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between mb-5 pb-3 border-b border-[#242434]">
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Store className="w-5 h-5 text-[#E36427]" />
-                  <span>{editingShopSlug ? `Edit: ${name || "Business"}` : "Create New Business"}</span>
-                </h2>
-                <button
-                  onClick={() => setIsModalOpen(false)}
-                  className="text-zinc-400 hover:text-white p-1.5 rounded-full text-base transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+        {/* SHOPS LIST */}
+        <section className="animate-rise [animation-delay:80ms]">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h1 className="font-display text-xl font-semibold tracking-[-0.01em] text-ink">
+                Active Businesses <span className="tabular text-ink-500">({shops.length})</span>
+              </h1>
+              <p className="mt-1 text-[13px] text-ink-500">
+                Edit business details, upload logos, and preview or download Dark &amp; Light A5 QR cards.
+              </p>
+            </div>
+            <button onClick={handleOpenCreateModal} className="btn btn-ghost btn-sm">
+              <Plus className="h-4 w-4" />
+              <span>Add Shop</span>
+            </button>
+          </div>
 
-              <form onSubmit={handleSaveShop} className="space-y-4">
-                {/* LOGO CUSTOMIZATION & UPLOAD */}
-                <div className="bg-[#181824] p-4 rounded-2xl border border-[#28283A]">
-                  <label className="text-xs font-bold text-zinc-200 block mb-2">
-                    Shop Logo (Upload Custom Image or Choose Badge)
-                  </label>
-                  <div className="flex items-center gap-4">
-                    {/* LOGO PREVIEW */}
-                    <div className="relative group flex-shrink-0">
-                      {logoUrl ? (
-                        /* eslint-disable-next-line @next/next/no-img-element */
-                        <img
-                          src={logoUrl}
-                          alt="Logo Preview"
-                          className="w-16 h-16 rounded-2xl object-cover border-2 border-[#38384E] shadow-md"
-                        />
-                      ) : (
-                        <div
-                          className="w-16 h-16 rounded-2xl flex items-center justify-center text-white font-extrabold text-2xl shadow-md"
-                          style={{ backgroundColor: brandColor }}
-                        >
-                          {logoLetter || name.charAt(0) || "M"}
+          {loading ? (
+            <div className="card divide-y divide-line">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-center gap-4 p-5">
+                  <div className="h-10 w-10 animate-pulse rounded-xl bg-paper-200" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-3.5 w-40 animate-pulse rounded bg-paper-200" />
+                    <div className="h-3 w-24 animate-pulse rounded bg-paper-200" />
+                  </div>
+                </div>
+              ))}
+              <p className="sr-only">Loading shops...</p>
+            </div>
+          ) : shops.length === 0 ? (
+            <div className="card px-6 py-14 text-center">
+              <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-line bg-paper-100">
+                <Store className="h-5 w-5 text-ink-500" />
+              </div>
+              <p className="mb-5 text-sm text-ink-500">No businesses yet.</p>
+              <button onClick={handleOpenCreateModal} className="btn btn-primary btn-md">
+                <Plus className="h-4 w-4" />
+                <span>Create Business</span>
+              </button>
+            </div>
+          ) : (
+            <ul className="card divide-y divide-line overflow-hidden">
+              {shops.map((s) => {
+                const slugKey = s.slug.toLowerCase();
+                const cardMode = qrPrefsMap[slugKey] || (LEGACY_CLASSIC_SLUGS.has(slugKey) ? "classic" : "dark");
+                const cardLabel =
+                  cardMode === "dark"
+                    ? "QR: Dark"
+                    : cardMode === "light"
+                    ? "QR: Light"
+                    : "QR: Classic";
+
+                return (
+                  <li
+                    key={s.slug}
+                    className="group flex flex-col gap-4 p-4 transition-colors duration-200 hover:bg-paper-50 sm:p-5"
+                  >
+                    {/* Line 1: identity + status */}
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditModal(s)}
+                        className="flex min-w-0 items-center gap-3 text-left"
+                        title="Click to edit details"
+                      >
+                        <ShopMark shop={s} size="sm" />
+                        <div className="min-w-0">
+                          <h3 className="flex items-center gap-1.5 font-sans text-[15px] font-semibold leading-tight text-ink">
+                            <span className="truncate">{s.name}</span>
+                            <Edit2 className="h-3 w-3 flex-shrink-0 text-ink-500 opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
+                          </h3>
+                          <p className="mt-0.5 truncate text-[13px] text-ink-500">
+                            {s.location} · <span className="text-ink-500">/r/{s.slug}</span>
+                          </p>
                         </div>
+                      </button>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="pill pill-neutral">{s.category || "Shop"}</span>
+                        <span className="pill pill-gold">{cardLabel}</span>
+                      </div>
+                    </div>
+
+                    {/* Line 2: keywords */}
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="mr-1 text-ink-500">
+                        Highlights ({s.whatWentWellTags?.length || 0})
+                      </span>
+                      {s.whatWentWellTags?.slice(0, 4).map((tag) => (
+                        <span key={tag} className="pill pill-neutral gap-1 bg-white">
+                          <Check className="h-3 w-3 text-gold-700" strokeWidth={2.5} />
+                          {tag}
+                        </span>
+                      ))}
+                      {(s.whatWentWellTags?.length || 0) > 4 && (
+                        <span className="text-ink-500">
+                          +{s.whatWentWellTags.length - 4} more
+                        </span>
                       )}
                     </div>
 
-                    <div className="flex-1 space-y-2">
+                    {/* Line 3: actions */}
+                    <div className="flex flex-col gap-3 border-t border-line pt-4 lg:flex-row lg:items-center lg:justify-between">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          onClick={() => copyShopUrl(s.slug)}
+                          className="btn btn-ghost btn-sm"
+                          title="Copy customer review link"
+                        >
+                          {copiedSlug === s.slug ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-ok-fg" strokeWidth={2.5} />
+                              <span className="text-ok-fg">Copied QR link</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>Copy QR Link</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          onClick={() => copyReportUrl(s.slug, s.reportToken)}
+                          className="btn btn-ghost btn-sm"
+                          title="Copy private report URL"
+                        >
+                          {copiedReportSlug === s.slug ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-ok-fg" strokeWidth={2.5} />
+                              <span className="text-ok-fg">Copied report link</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>Copy Report URL</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/report/${s.slug}?token=${encodeURIComponent(s.reportToken || "")}`}
+                          target="_blank"
+                          className="btn btn-secondary btn-sm"
+                          title="Open Private Review Report"
+                        >
+                          <BarChart3 className="h-3.5 w-3.5 text-ink-500" />
+                          <span>Report</span>
+                        </Link>
+                        <button onClick={() => handleOpenEditModal(s)} className="btn btn-secondary btn-sm">
+                          <Edit2 className="h-3.5 w-3.5 text-ink-500" />
+                          <span>Edit &amp; Logo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQrPreview(s)}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <QrCode className="h-3.5 w-3.5 text-gold-700" />
+                          <span>QR Card</span>
+                        </button>
+                        <Link
+                          href={`/r/${s.slug}/qr?card=${encodeURIComponent(cardMode)}`}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <span>Stand Page</span>
+                        </Link>
+                        <Link href={`/r/${s.slug}`} target="_blank" className="btn btn-secondary btn-sm">
+                          <span>Test Flow</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                        <button
+                          onClick={() => handleDeleteShop(s.slug)}
+                          className="icon-btn hover:bg-bad-bg hover:text-bad-fg"
+                          title="Delete Business"
+                          aria-label={`Delete ${s.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* FOOTER */}
+        <footer className="mt-14 flex flex-col items-center justify-between gap-3 border-t border-line pt-6 text-xs text-ink-500 sm:flex-row">
+          <p>© {new Date().getFullYear()} Reviewzy · All rights reserved</p>
+          <DesignedBySG />
+        </footer>
+      </main>
+
+      {/* ADMIN QR CARD PREVIEW & EXPORT MODAL */}
+      {qrPreviewShop && (
+        <div
+          className="fixed inset-0 z-50 flex animate-fade items-end justify-center bg-ink/40 sm:items-center sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setQrPreviewShop(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="qr-preview-title"
+            className="flex max-h-[92dvh] w-full max-w-lg animate-rise flex-col overflow-hidden rounded-t-[24px] border border-line bg-white shadow-pop sm:rounded-2xl"
+          >
+            {/* Offscreen QR canvas for PNG & A5 PDF generation */}
+            <div ref={hiddenQrCanvasRef} className="sr-only" aria-hidden="true">
+              <QRCodeCanvas
+                value={`${origin}/r/${qrPreviewShop.slug}`}
+                size={640}
+                level="H"
+                bgColor="#FFFFFF"
+                fgColor="#000000"
+                includeMargin={false}
+              />
+            </div>
+
+            <div className="flex items-center justify-between border-b border-line px-5 py-4 sm:px-6">
+              <div className="min-w-0">
+                <h2 id="qr-preview-title" className="truncate font-display text-lg font-semibold text-ink">
+                  QR Card · {qrPreviewShop.name}
+                </h2>
+                <p className="text-xs text-ink-500">
+                  Choose Dark or Light card and download print-ready A5 PNG or PDF
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrPreviewShop(null)}
+                className="icon-btn"
+                aria-label="Close QR preview"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto bg-paper-100 px-5 py-5 sm:px-6">
+              {/* Theme Switcher */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="segmented" role="group" aria-label="QR card theme">
+                  <button
+                    type="button"
+                    aria-pressed={qrPreviewMode === "dark"}
+                    onClick={() => handleChangePreviewMode("dark")}
+                    className={`segment ${qrPreviewMode === "dark" ? "segment-active" : ""}`}
+                  >
+                    Dark Card
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={qrPreviewMode === "light"}
+                    onClick={() => handleChangePreviewMode("light")}
+                    className={`segment ${qrPreviewMode === "light" ? "segment-active" : ""}`}
+                  >
+                    Light Card
+                  </button>
+                  {LEGACY_CLASSIC_SLUGS.has(qrPreviewShop.slug.toLowerCase()) && (
+                    <button
+                      type="button"
+                      aria-pressed={qrPreviewMode === "classic"}
+                      onClick={() => handleChangePreviewMode("classic")}
+                      className={`segment ${qrPreviewMode === "classic" ? "segment-active" : ""}`}
+                    >
+                      Classic
+                    </button>
+                  )}
+                </div>
+
+                <Link
+                  href={`/r/${qrPreviewShop.slug}/qr?card=${encodeURIComponent(qrPreviewMode)}`}
+                  target="_blank"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <span>Full Page</span>
+                  <ExternalLink className="h-3.5 w-3.5 text-ink-500" />
+                </Link>
+              </div>
+
+              {exportQrError && (
+                <p className="rounded-xl border border-bad-line bg-bad-bg px-3.5 py-2 text-xs text-bad-fg">
+                  {exportQrError}
+                </p>
+              )}
+
+              {/* Card Preview */}
+              {qrPreviewMode === "classic" ? (
+                <div className="card p-6 text-center">
+                  <ShopMark shop={qrPreviewShop} size="md" className="mx-auto mb-3" />
+                  <p className="font-display text-base font-semibold text-ink">
+                    {qrPreviewShop.name}
+                  </p>
+                  <p className="mt-1 text-xs text-ink-500">
+                    Legacy Classic Stand is active for this shop. Switch to Dark Card or Light Card above to preview and download the new A5 template.
+                  </p>
+                </div>
+              ) : (
+                <div className="mx-auto w-full max-w-[300px]">
+                  <LuxuryQrCard
+                    shop={qrPreviewShop}
+                    theme={qrPreviewMode}
+                    qrValue={`${origin}/r/${qrPreviewShop.slug}`}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white px-5 pt-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:px-6">
+              {qrPreviewMode !== "classic" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPreviewPng}
+                    disabled={exportingQr !== null}
+                    className="btn btn-secondary btn-md"
+                  >
+                    <Download className="h-4 w-4 text-ink-500" />
+                    <span>{exportingQr === "png" ? "Saving PNG..." : "Download PNG"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPreviewPdf}
+                    disabled={exportingQr !== null}
+                    className="btn btn-primary btn-md"
+                  >
+                    <FileDown className="h-4 w-4" />
+                    <span>{exportingQr === "pdf" ? "Saving PDF..." : "Download PDF (A5)"}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CREATE / EDIT SHOP DIALOG */}
+      {isModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex animate-fade items-end justify-center bg-ink/40 sm:items-center sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsModalOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="shop-dialog-title"
+            className="flex max-h-[92dvh] w-full max-w-xl animate-rise flex-col overflow-hidden rounded-t-[24px] border border-line bg-white shadow-pop sm:rounded-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-line px-5 py-4 sm:px-6">
+              <h2 id="shop-dialog-title" className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
+                <Store className="h-5 w-5 text-gold-700" />
+                <span>{editingShopSlug ? `Edit: ${name || "Business"}` : "Create New Business"}</span>
+              </h2>
+              <button onClick={() => setIsModalOpen(false)} className="icon-btn" aria-label="Close">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveShop} className="flex min-h-0 flex-1 flex-col">
+              <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
+                {formError && (
+                  <div className="rounded-xl border border-bad-line bg-bad-bg px-4 py-3 text-sm text-bad-fg">
+                    {formError}
+                  </div>
+                )}
+
+                {/* LOGO */}
+                <div className="panel p-4">
+                  <span className="label">Shop Logo (Upload Image or Letter Badge)</span>
+                  <div className="flex items-start gap-4">
+                    <ShopMark
+                      shop={{
+                        name: name || "Reviewzy",
+                        logoUrl: logoUrl || undefined,
+                        logoLetter: logoLetter || name.charAt(0) || "R",
+                        brandColor,
+                      }}
+                      size="md"
+                      className="h-16 w-16"
+                    />
+
+                    <div className="min-w-0 flex-1 space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="bg-[#20202E] border border-[#323246] hover:bg-[#2A2A3C] text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 shadow-sm transition-colors"
+                          disabled={uploadingLogo}
+                          className="btn btn-secondary btn-sm"
                         >
-                          <Upload className="w-3.5 h-3.5 text-[#E36427]" />
-                          <span>Upload Logo Image</span>
+                          <Upload className="h-3.5 w-3.5 text-ink-500" />
+                          <span>{uploadingLogo ? "Optimizing..." : "Upload Logo Image"}</span>
                         </button>
                         <input
                           ref={fileInputRef}
@@ -381,407 +851,219 @@ CREATE POLICY "Public can view review logs" ON public.review_logs FOR SELECT USI
                           onChange={handleLogoUpload}
                           className="hidden"
                         />
-
                         {logoUrl && (
                           <button
                             type="button"
                             onClick={() => setLogoUrl("")}
-                            className="text-xs text-rose-400 hover:text-rose-300 font-bold px-2 py-1"
+                            className="btn btn-ghost btn-sm text-bad-fg hover:bg-bad-bg hover:text-bad-fg"
                           >
-                            Remove Logo Image
+                            Remove Logo
                           </button>
                         )}
                       </div>
 
-                      {/* Image URL input or Badge settings */}
-                      <div className="flex items-center gap-2 text-xs">
+                      <div className="flex flex-col gap-2 min-[420px]:flex-row min-[420px]:items-center">
                         <input
                           type="text"
                           placeholder="Or paste image URL (https://...)"
                           value={logoUrl}
                           onChange={(e) => setLogoUrl(e.target.value)}
-                          className="flex-1 px-3 py-1.5 rounded-lg border border-[#2E2E40] outline-none text-xs bg-[#111118] text-white focus:border-[#E36427]"
+                          className="input h-10 min-w-0 flex-1"
                         />
-                        <div className="flex items-center gap-1">
-                          <span className="text-[11px] font-medium text-zinc-400">Letter:</span>
+                        <label className="flex items-center gap-1.5 text-[13px] text-ink-500">
+                          <span>Letter:</span>
                           <input
                             type="text"
                             maxLength={2}
-                            placeholder="M"
+                            placeholder="R"
                             value={logoLetter}
                             onChange={(e) => setLogoLetter(e.target.value.toUpperCase())}
-                            className="w-9 py-1.5 text-center font-bold rounded-lg border border-[#2E2E40] outline-none text-xs bg-[#111118] text-white"
+                            className="input h-10 w-12 px-0 text-center font-semibold"
                           />
-                        </div>
+                        </label>
                       </div>
                     </div>
                   </div>
                 </div>
 
                 {/* NAME & LOCATION */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="text-xs font-bold text-zinc-300 block mb-1">
-                      Business Name *
-                    </label>
+                    <label className="label" htmlFor="f-name">Business Name *</label>
                     <input
+                      id="f-name"
                       type="text"
                       required
                       placeholder="e.g. Cafe Mokka"
                       value={name}
                       onChange={(e) => handleNameChange(e.target.value)}
-                      className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#2E2E40] bg-[#111118] text-white outline-none focus:border-[#E36427]"
+                      className="input"
                     />
                   </div>
-
                   <div>
-                    <label className="text-xs font-bold text-zinc-300 block mb-1">
-                      Location / Area *
-                    </label>
+                    <label className="label" htmlFor="f-location">Location / Area *</label>
                     <input
+                      id="f-location"
                       type="text"
                       required
                       placeholder="e.g. Kothrud, Pune"
                       value={location}
-                      onChange={(e) => setLocation(e.target.value)}
-                      className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#2E2E40] bg-[#111118] text-white outline-none focus:border-[#E36427]"
+                      onChange={(e) => handleLocationChange(e.target.value)}
+                      className="input"
                     />
                   </div>
                 </div>
 
-                {/* SLUG, CATEGORY, BRAND COLOR */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {/* SLUG, CATEGORY, COLOUR */}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div>
-                    <label className="text-xs font-bold text-zinc-300 block mb-1">
-                      URL Slug *
-                    </label>
-                    <div className="flex items-center text-xs text-zinc-400 border border-[#2E2E40] rounded-xl px-2.5 py-2 bg-[#111118]">
-                      <span>/r/</span>
+                    <label className="label" htmlFor="f-slug">URL Slug *</label>
+                    <div className="input flex items-center gap-0.5 focus-within:border-gold focus-within:ring-4 focus-within:ring-gold/15">
+                      <span className="text-ink-500">/r/</span>
                       <input
+                        id="f-slug"
                         type="text"
                         required
                         disabled={Boolean(editingShopSlug)}
                         value={slug}
                         onChange={(e) => setSlug(e.target.value)}
-                        className="w-full bg-transparent outline-none font-semibold text-white disabled:opacity-60"
+                        className="w-full bg-transparent font-medium text-ink outline-none disabled:text-ink-500"
                       />
                     </div>
                   </div>
-
                   <div>
-                    <label className="text-xs font-bold text-zinc-300 block mb-1">
-                      Category
-                    </label>
+                    <label className="label" htmlFor="f-category">Category</label>
                     <input
+                      id="f-category"
                       type="text"
                       value={category}
                       onChange={(e) => setCategory(e.target.value)}
-                      className="w-full text-xs px-3.5 py-2 rounded-xl border border-[#2E2E40] bg-[#111118] text-white outline-none focus:border-[#E36427]"
+                      className="input"
                     />
                   </div>
-
                   <div>
-                    <label className="text-xs font-bold text-zinc-300 block mb-1">
-                      Brand Color
-                    </label>
+                    <label className="label" htmlFor="f-color">Brand Color</label>
                     <div className="flex items-center gap-2">
                       <input
                         type="color"
+                        aria-label="Pick brand color"
                         value={brandColor}
                         onChange={(e) => setBrandColor(e.target.value)}
-                        className="w-8 h-8 rounded-lg border-0 cursor-pointer p-0 bg-transparent"
+                        className="h-11 w-11 flex-shrink-0 cursor-pointer rounded-xl border border-line bg-white p-1"
                       />
                       <input
+                        id="f-color"
                         type="text"
                         value={brandColor}
                         onChange={(e) => setBrandColor(e.target.value)}
-                        className="w-full text-xs px-2 py-1.5 rounded-xl border border-[#2E2E40] bg-[#111118] text-white outline-none uppercase font-mono"
+                        className="input font-mono uppercase"
                       />
                     </div>
                   </div>
                 </div>
 
-                {/* GOOGLE MAPS DESTINATION */}
+                {/* QR CARD STYLE PER SHOP */}
                 <div>
-                  <label className="text-xs font-bold text-zinc-300 block mb-1">
-                    Google Review Destination URL (Direct Write-Review Link or Maps URL) *
+                  <span className="label">QR Card Template Style</span>
+                  <div className="segmented" role="group" aria-label="QR card style">
+                    <button
+                      type="button"
+                      aria-pressed={formCardMode === "dark"}
+                      onClick={() => setFormCardMode("dark")}
+                      className={`segment ${formCardMode === "dark" ? "segment-active" : ""}`}
+                    >
+                      Dark Card
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={formCardMode === "light"}
+                      onClick={() => setFormCardMode("light")}
+                      className={`segment ${formCardMode === "light" ? "segment-active" : ""}`}
+                    >
+                      Light Card
+                    </button>
+                    {editingShopSlug && LEGACY_CLASSIC_SLUGS.has(editingShopSlug.toLowerCase()) && (
+                      <button
+                        type="button"
+                        aria-pressed={formCardMode === "classic"}
+                        onClick={() => setFormCardMode("classic")}
+                        className={`segment ${formCardMode === "classic" ? "segment-active" : ""}`}
+                      >
+                        Classic Stand
+                      </button>
+                    )}
+                  </div>
+                  <p className="hint">Choose Dark or Light for your printable A5 QR card.</p>
+                </div>
+
+                {/* GOOGLE DESTINATION */}
+                <div>
+                  <label className="label" htmlFor="f-google">
+                    Google Review Destination URL *
                   </label>
                   <input
+                    id="f-google"
                     type="url"
                     required
                     placeholder="https://search.google.com/local/writereview?placeid=... or Maps URL"
                     value={googleReviewUrl}
-                    onChange={(e) => setGoogleReviewUrl(e.target.value)}
-                    className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#2E2E40] bg-[#111118] text-white outline-none focus:border-[#E36427]"
+                    onChange={(e) => {
+                      setGoogleUrlEditedManually(true);
+                      setGoogleReviewUrl(e.target.value);
+                    }}
+                    className="input"
                   />
-                  <p className="text-[10px] text-zinc-400 mt-1">
-                    ✨ Use <code className="text-[#E36427] bg-[#1C1C28] px-1 py-0.5 rounded font-mono text-[9px]">https://search.google.com/local/writereview?placeid=...</code> to open the 5-star rating popup directly on customers&apos; phones!
+                  <p className="hint">
+                    Use <code className="code break-all">https://search.google.com/local/writereview?placeid=...</code> to open the Google review sheet directly on customers&apos; phones.
                   </p>
                 </div>
 
-                {/* WHAT WENT WELL KEYWORDS */}
+                {/* KEYWORDS */}
                 <div>
-                  <label className="text-xs font-bold text-zinc-300 block mb-1">
-                    Customer Review Keywords (comma-separated positive highlights)
+                  <label className="label" htmlFor="f-keywords">
+                    Customer Review Highlights (comma-separated)
                   </label>
                   <textarea
+                    id="f-keywords"
                     rows={3}
                     value={whatWentWellStr}
                     onChange={(e) => setWhatWentWellStr(e.target.value)}
-                    className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#2E2E40] bg-[#111118] text-white outline-none focus:border-[#E36427] leading-relaxed"
+                    className="textarea"
                   />
-                  <p className="text-[10px] text-zinc-500 mt-1">
-                    Customers can tap these chips on their phone to shape their authentic 5-star Google review.
+                  <p className="hint">
+                    Customers tap these chips on their phone to draft a natural Google review.
                   </p>
                 </div>
 
-                {/* HOSTED REPORT URL INFO */}
-                <div className="bg-[#181824] p-3.5 rounded-2xl border border-[#28283A]">
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-                      <BarChart3 className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Private Google Review Report</span>
-                    </label>
-                    <span className="text-[10px] text-zinc-500 font-medium">Scoped Access Token</span>
+                {/* REPORT URL INFO */}
+                <div className="panel p-4">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+                      <BarChart3 className="h-3.5 w-3.5 text-gold-700" />
+                      Private Review Report
+                    </span>
+                    <span className="pill pill-neutral bg-white">Scoped Token</span>
                   </div>
-                  <p className="text-[11px] text-zinc-400 leading-relaxed">
-                    A private report URL is hosted at{" "}
-                    <code className="text-amber-400 bg-[#111118] px-1.5 py-0.5 rounded text-[10px]">
-                      /report/{slug || "slug"}?token=&lt;secret_token&gt;
-                    </code>
-                    . Scoped access ensures restaurants can only view their own Google reviews.
+                  <p className="text-[13px] leading-relaxed text-ink-500">
+                    Hosted at{" "}
+                    <code className="code break-all">/report/{slug || "slug"}?token=&lt;secret_token&gt;</code>
+                    . Only owners with this link can view their shop&apos;s report.
                   </p>
                 </div>
+              </div>
 
-                <div className="flex justify-end gap-2 pt-3 border-t border-[#242434]">
-                  <button
-                    type="button"
-                    onClick={() => setIsModalOpen(false)}
-                    className="text-xs font-bold text-zinc-400 hover:text-white px-4 py-2"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="bg-[#E36427] hover:bg-[#D4561B] text-white text-xs font-bold px-6 py-2.5 rounded-full shadow-button transition-all"
-                  >
-                    {editingShopSlug ? "Save Changes" : "Create Business"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* SHOPS LIST */}
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-zinc-400 uppercase tracking-wider">
-              Active Businesses ({shops.length})
-            </h2>
-            <button
-              onClick={handleOpenCreateModal}
-              className="text-xs font-bold text-[#E36427] hover:underline flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Another Shop</span>
-            </button>
-          </div>
-
-          {loading ? (
-            <div className="text-xs text-zinc-500 py-10 text-center">
-              Loading shops...
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {shops.map((s) => (
-                <div
-                  key={s.slug}
-                  className="bg-[#14141C] rounded-3xl border border-[#262634] p-5 shadow-lg hover:border-[#38384C] transition-all flex flex-col justify-between relative group"
-                >
-                  <div>
-                    {/* TOP INFO */}
-                    <div className="flex items-start justify-between gap-3 mb-3">
-                      <div
-                        onClick={() => handleOpenEditModal(s)}
-                        className="flex items-center gap-3 cursor-pointer group-hover:opacity-90 transition-opacity"
-                        title="Click to edit details"
-                      >
-                        {/* LOGO DISPLAY */}
-                        {s.logoUrl ? (
-                          /* eslint-disable-next-line @next/next/no-img-element */
-                          <img
-                            src={s.logoUrl}
-                            alt={s.name}
-                            className="w-12 h-12 rounded-2xl object-cover shadow-sm border border-[#2C2C3E] flex-shrink-0"
-                          />
-                        ) : (
-                          <div
-                            className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-bold text-lg shadow-sm flex-shrink-0"
-                            style={{ backgroundColor: s.brandColor || "#E36427" }}
-                          >
-                            {s.logoLetter || s.name.charAt(0)}
-                          </div>
-                        )}
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <h3 className="font-bold text-white text-base leading-tight hover:text-[#E36427] transition-colors">
-                              {s.name}
-                            </h3>
-                            <Edit2 className="w-3 h-3 text-zinc-500 group-hover:text-[#E36427] transition-colors" />
-                          </div>
-                          <p className="text-xs text-zinc-400">{s.location}</p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                        {s.googleConnected ? (
-                          <span className="text-[10px] bg-emerald-950/60 border border-emerald-500/30 font-semibold text-emerald-400 px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                            Google Connected
-                          </span>
-                        ) : (
-                          <span className="text-[10px] bg-[#1A1A24] border border-[#2D2D3E] font-medium text-zinc-500 px-2 py-0.5 rounded-full">
-                            Google Offline
-                          </span>
-                        )}
-                        <span className="text-[10px] bg-[#1F1F2C] border border-[#2D2D3E] font-semibold text-zinc-300 px-2.5 py-0.5 rounded-full">
-                          {s.category || "Shop"}
-                        </span>
-                        <button
-                          onClick={() => handleDeleteShop(s.slug)}
-                          className="p-1.5 text-zinc-500 hover:text-rose-400 hover:bg-rose-950/40 rounded-lg transition-colors"
-                          title="Delete Business"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* KEYWORDS PREVIEW */}
-                    <div className="mb-4">
-                      <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-1.5">
-                        What Went Well ({s.whatWentWellTags?.length || 0})
-                      </p>
-                      <div className="flex flex-wrap gap-1">
-                        {s.whatWentWellTags?.slice(0, 4).map((tag) => (
-                          <span
-                            key={tag}
-                            className="text-[10px] bg-[#1A1A24] border border-[#282838] text-zinc-300 px-2 py-0.5 rounded-full font-medium"
-                          >
-                            ✓ {tag}
-                          </span>
-                        ))}
-                        {(s.whatWentWellTags?.length || 0) > 4 && (
-                          <span className="text-[10px] text-zinc-500 font-medium self-center">
-                            +{s.whatWentWellTags.length - 4} more
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* BOTTOM ACTION BAR */}
-                  <div className="pt-3 border-t border-[#222230] flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
-                    <div className="flex items-center gap-3">
-                      <button
-                        onClick={() => copyShopUrl(s.slug)}
-                        className="text-zinc-400 hover:text-white flex items-center gap-1 transition-colors"
-                        title="Copy customer review link"
-                      >
-                        {copiedSlug === s.slug ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                            <span className="text-emerald-400 font-bold">Copied QR Link!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy QR Link</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        onClick={() => copyReportUrl(s.slug, s.reportToken)}
-                        className="text-zinc-400 hover:text-white flex items-center gap-1 transition-colors"
-                        title="Copy private report URL with secret token"
-                      >
-                        {copiedReportSlug === s.slug ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                            <span className="text-emerald-400 font-bold">Copied Report Link!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5 text-amber-400" />
-                            <span>Copy Report URL</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {/* VIEW REPORT BUTTON */}
-                      <Link
-                        href={`/report/${s.slug}?token=${encodeURIComponent(s.reportToken || "")}`}
-                        target="_blank"
-                        className="bg-[#1C1C28] hover:bg-[#252538] text-amber-300 border border-amber-800/50 px-3 py-1.5 rounded-full flex items-center gap-1.5 transition-colors font-bold text-xs shadow-sm"
-                        title="Open Private Google Review Report"
-                      >
-                        <BarChart3 className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Report</span>
-                      </Link>
-
-                      {/* EDIT DETAILS BUTTON */}
-                      <button
-                        onClick={() => handleOpenEditModal(s)}
-                        className="bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border border-amber-800/60 px-3 py-1.5 rounded-full flex items-center gap-1.5 transition-colors font-bold text-xs"
-                      >
-                        <Edit2 className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Edit Details &amp; Logo</span>
-                      </button>
-
-                      <Link
-                        href={`/r/${s.slug}/qr`}
-                        className="bg-[#1C1C26] hover:bg-[#252534] text-zinc-200 border border-[#2D2D3E] px-3 py-1.5 rounded-full flex items-center gap-1 transition-colors"
-                      >
-                        <QrCode className="w-3.5 h-3.5 text-[#E36427]" />
-                        <span>Print Stand</span>
-                      </Link>
-
-                      <Link
-                        href={`/r/${s.slug}`}
-                        target="_blank"
-                        className="bg-[#E36427] hover:bg-[#D4561B] text-white px-3.5 py-1.5 rounded-full flex items-center gap-1 transition-colors shadow-button"
-                      >
-                        <span>Test Flow</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* PROMINENT DARK THEME BRANDED FOOTER */}
-        <div className="mt-12 pt-6 border-t border-[#222230] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500 font-medium">
-          <p>© {new Date().getFullYear()} Reviewzy Multi-Tenant Platform · All rights reserved</p>
-          <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-[#15151D] border border-[#2B2B3C] shadow-md hover:border-[#3E3E54] transition-all">
-            <span className="text-[11px] font-bold tracking-wider uppercase text-zinc-300">
-              Designed by
-            </span>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/sg-logo.png"
-              alt="SG Logo"
-              className="h-6 w-auto object-contain filter drop-shadow-[0_1px_4px_rgba(234,179,8,0.35)]"
-            />
+              <div className="flex justify-end gap-2 border-t border-line bg-paper-50 px-5 pt-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:px-6">
+                <button type="button" onClick={() => setIsModalOpen(false)} className="btn btn-ghost btn-md">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving || uploadingLogo} className="btn btn-primary btn-md">
+                  {saving ? "Saving..." : editingShopSlug ? "Save Changes" : "Create Business"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

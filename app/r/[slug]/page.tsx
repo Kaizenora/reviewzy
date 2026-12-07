@@ -4,6 +4,9 @@ import CustomerReviewFlow from "@/components/CustomerReviewFlow";
 import { getShopBySlug } from "@/lib/supabase";
 import { Metadata } from "next";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 interface Props {
   params: {
     slug: string;

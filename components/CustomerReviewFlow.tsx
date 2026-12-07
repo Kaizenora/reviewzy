@@ -5,14 +5,15 @@ import { Shop, ReviewTone } from "@/types/shop";
 import { logReviewGenerated } from "@/lib/supabase";
 import { generateVariedReview } from "@/lib/synthesizer";
 import confetti from "canvas-confetti";
+import { ShopMark, Stars, GoogleG, DesignedBySG } from "@/components/ui";
 import {
   Check,
   RotateCcw,
   Copy,
   ExternalLink,
   Plus,
-  Star,
   Pencil,
+  X,
 } from "lucide-react";
 
 interface Props {
@@ -183,7 +184,7 @@ export default function CustomerReviewFlow({ shop, isDemo = false }: Props) {
         particleCount: 80,
         spread: 60,
         origin: { y: 0.8 },
-        colors: ["#E36427", "#F59E0B", "#10B981", "#8B5CF6"],
+        colors: ["#D4A853", "#E4C687", "#17171A", "#F5EBD2"],
       });
     } catch {
       // Confetti fallback
@@ -237,106 +238,76 @@ export default function CustomerReviewFlow({ shop, isDemo = false }: Props) {
   );
 
   return (
-    <div className="min-h-screen bg-[#0B0B0E] text-zinc-100 flex flex-col justify-between max-w-md mx-auto relative px-5 py-6 font-sans">
+    <div className="min-h-[100dvh] bg-white md:bg-paper-100 md:py-6">
+      <div className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col bg-white px-5 pb-6 pt-6 md:min-h-0 md:rounded-[28px] md:border md:border-line md:px-8 md:pb-8 md:pt-8 md:shadow-lift">
+        {/* DEMO BANNER */}
+        {isDemo && (
+          <div className="mb-6 flex animate-fade items-center gap-2.5 rounded-xl border border-gold-100 bg-gold-50 px-3.5 py-2.5">
+            <span className="pill border-gold-300 bg-white text-gold-700">Demo</span>
+            <span className="text-xs leading-snug text-ink-600">
+              This is a preview — real businesses open Google Maps on tap
+            </span>
+          </div>
+        )}
 
-      {/* DEMO BANNER */}
-      {isDemo && (
-        <div className="flex items-center justify-center gap-2 bg-[#1A1A10] border border-[#E36427]/30 rounded-xl px-4 py-2 mb-4">
-          <span className="text-[10px] font-black uppercase tracking-widest text-[#E36427] bg-[#E36427]/15 px-2 py-0.5 rounded-full">
-            Demo
-          </span>
-          <span className="text-[11px] text-zinc-400 font-medium">
-            This is a preview — real businesses open Google Maps on tap
-          </span>
-        </div>
-      )}
-      {/* ========================================================= */}
-      {/* HEADER: SHOP NAME + 5 GOLD STARS + SUBTITLE */}
-      {/* ========================================================= */}
-      <div className="w-full">
-        <div className="flex flex-col items-center text-center pt-2 pb-5">
-          {shop.logoUrl ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={shop.logoUrl}
-              alt={shop.name}
-              className="w-16 h-16 rounded-2xl object-cover shadow-lg border border-[#272738] mb-3"
-            />
-          ) : (
-            <div
-              className="w-16 h-16 rounded-2xl flex items-center justify-center text-white font-extrabold text-2xl shadow-lg border border-[#272738] mb-3"
-              style={{ backgroundColor: shop.brandColor || "#E36427" }}
-            >
-              {shop.logoLetter || shop.name.charAt(0)}
-            </div>
+        {/* HEADER: SHOP + STARS */}
+        <header className="flex animate-rise flex-col items-center pb-8 pt-2 text-center">
+          {shop.slug.toLowerCase() === "chandukaka-jewels" && (
+            <ShopMark shop={shop} size="md" className="mb-4" />
           )}
-
-          <h1 className="text-3xl font-black text-white tracking-tight mb-1">
+          <h1 className="mb-2 font-display text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">
             {shop.name}
           </h1>
-
-          {/* 5 GOLD STARS */}
-          <div className="flex items-center gap-1.5 mb-2">
-            {[1, 2, 3, 4, 5].map((star) => (
-              <Star
-                key={star}
-                className="w-6 h-6 fill-[#FBBF24] text-[#FBBF24]"
-              />
-            ))}
-          </div>
-
-          <p className="text-sm text-zinc-400 font-medium">
+          <Stars className="h-5 w-5" />
+          <p className="mt-3 text-[15px] text-ink-500">
             Tap highlights to craft your review
           </p>
-        </div>
+        </header>
 
-        {/* ========================================================= */}
-        {/* SECTION 1: WHAT WENT WELL? (TAG CHIPS) */}
-        {/* ========================================================= */}
-        <div className="mb-5">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
+        {/* WHAT WENT WELL? */}
+        <section className="mb-8 animate-rise [animation-delay:60ms]">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="font-display text-base font-semibold text-ink">
               What went well?
-            </span>
-            <span className="text-xs text-zinc-500 font-medium">
+            </h2>
+            <span className="tabular text-xs text-ink-500">
               {selectedTags.length} selected
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-2.5">
+          <div className="flex flex-wrap gap-2">
             {allPositiveTags.map((tag) => {
               const isSelected = selectedTags.includes(tag);
               return (
                 <button
                   key={tag}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => toggleTag(tag)}
-                  className={`flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-semibold transition-all duration-200 active:scale-95 ${
-                    isSelected
-                      ? "bg-[#E36427] text-white border border-[#FF8A50] shadow-md shadow-[#E36427]/30"
-                      : "bg-[#161622] text-zinc-300 border border-[#2B2B3E] hover:border-zinc-600"
-                  }`}
+                  className={`chip ${isSelected ? "chip-active" : ""}`}
                 >
-                  {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+                  {isSelected && (
+                    <Check className="h-3.5 w-3.5 text-ink" strokeWidth={2.5} />
+                  )}
                   <span>{tag}</span>
                 </button>
               );
             })}
 
-            {/* ADD CUSTOM TAG BUTTON */}
+            {/* ADD CUSTOM TAG */}
             {!isAddingTag ? (
               <button
                 type="button"
                 onClick={() => setIsAddingTag(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[#161622] text-zinc-400 border border-dashed border-[#38384E] hover:text-white hover:border-zinc-500 transition-all active:scale-95"
+                className="chip border-dashed text-ink-500 hover:text-ink"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="h-3.5 w-3.5" />
                 <span>Add my own</span>
               </button>
             ) : (
               <form
                 onSubmit={handleAddCustomTag}
-                className="flex items-center gap-1.5"
+                className="flex w-full animate-fade items-center gap-2 sm:w-auto"
               >
                 <input
                   type="text"
@@ -344,162 +315,127 @@ export default function CustomerReviewFlow({ shop, isDemo = false }: Props) {
                   onChange={(e) => setNewTagInput(e.target.value)}
                   placeholder="e.g. Super clean"
                   autoFocus
-                  className="px-3.5 py-1.5 text-xs bg-[#1A1A28] border border-[#E36427] rounded-full text-white placeholder-zinc-500 outline-none w-32"
+                  className="input h-10 flex-1 rounded-full sm:w-44 sm:flex-none"
                 />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 bg-[#E36427] text-white rounded-full text-xs font-bold shadow-sm"
-                >
+                <button type="submit" className="btn btn-primary h-10 rounded-full px-4 text-sm">
                   Add
                 </button>
                 <button
                   type="button"
+                  aria-label="Cancel"
                   onClick={() => {
                     setIsAddingTag(false);
                     setNewTagInput("");
                   }}
-                  className="px-2 py-1.5 text-xs text-zinc-400 hover:text-zinc-200"
+                  className="icon-btn h-10 w-10 rounded-full"
                 >
-                  ✕
+                  <X className="h-4 w-4" />
                 </button>
               </form>
             )}
           </div>
-        </div>
+        </section>
 
-        {/* ========================================================= */}
-        {/* SECTION 2: REVIEW EDITING BOX (NO AI BADGE + RICH VARIATION + EDITABLE) */}
-        {/* ========================================================= */}
-        <div className="bg-[#14141C] border border-[#262638] rounded-2xl p-4 shadow-xl mb-6">
-          {/* CARD HEADER: EDIT REVIEW LABEL + RE-DRAFT + TONE PILLS */}
-          <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#222232]">
-            {/* LEFT: EDIT REVIEW LABEL & RE-DRAFT */}
-            <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1 text-xs font-bold text-zinc-200">
-                <Pencil className="w-3.5 h-3.5 text-[#E36427]" />
-                Edit review
-              </span>
-
-              <button
-                type="button"
-                onClick={handleReDraft}
-                title="Change review wording"
-                className="flex items-center gap-1 text-[11px] font-semibold text-zinc-400 hover:text-white bg-[#1C1C28] hover:bg-[#252538] px-2.5 py-1 rounded-lg border border-[#2D2D40] transition-all active:scale-95"
-              >
-                <RotateCcw className="w-3 h-3 text-[#E36427]" />
-                <span>Change</span>
-              </button>
-            </div>
-
-            {/* RIGHT: TONE SWITCHER PILLS */}
-            <div className="flex items-center gap-1 bg-[#1A1A26] p-1 rounded-xl border border-[#28283C]">
-              <button
-                type="button"
-                onClick={() => handleToneChange("standard")}
-                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all ${
-                  activeTone === "standard"
-                    ? "bg-[#333346] text-white shadow-sm"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                Natural
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToneChange("shorter")}
-                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all ${
-                  activeTone === "shorter"
-                    ? "bg-[#333346] text-white shadow-sm"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                Short
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToneChange("hinglish")}
-                className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all ${
-                  activeTone === "hinglish"
-                    ? "bg-[#333346] text-white shadow-sm"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                Hinglish
-              </button>
-            </div>
+        {/* REVIEW EDITOR */}
+        <section className="card mb-6 animate-rise p-4 md:bg-paper-50 md:shadow-none transition-colors duration-200 [animation-delay:120ms] focus-within:border-gold-300">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
+              <Pencil className="h-3.5 w-3.5 text-gold-700" />
+              Edit review
+            </span>
+            <button
+              type="button"
+              onClick={handleReDraft}
+              title="Change review wording"
+              className="btn btn-ghost h-8 rounded-lg px-2.5 text-[13px]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Change</span>
+            </button>
           </div>
 
-          {/* EDITABLE TEXTAREA WITH TYPEWRITER ANIMATION */}
+          {/* TONE SWITCHER */}
+          <div className="segmented mb-4 flex w-full" role="group" aria-label="Review tone">
+            {(
+              [
+                ["standard", "Natural"],
+                ["shorter", "Short"],
+                ["hinglish", "Hinglish"],
+              ] as [ReviewTone, string][]
+            ).map(([tone, label]) => (
+              <button
+                key={tone}
+                type="button"
+                aria-pressed={activeTone === tone}
+                onClick={() => handleToneChange(tone)}
+                className={`segment flex-1 ${activeTone === tone ? "segment-active" : ""}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* EDITABLE TEXTAREA WITH TYPEWRITER */}
           <div className="relative">
             <textarea
               value={displayedReviewText}
               onChange={handleTextareaChange}
               onFocus={handleTextareaFocus}
-              rows={4}
+              rows={5}
+              aria-label="Your review"
               placeholder="Tap highlights above or write your review directly here..."
-              className="w-full bg-transparent text-base text-zinc-100 placeholder-zinc-500 leading-relaxed outline-none resize-none font-medium selection:bg-[#E36427]/40 cursor-text"
+              className="w-full resize-none bg-transparent text-base leading-relaxed text-ink outline-none placeholder:text-ink-400"
             />
-
-            {/* CURSOR BLINK WHILE TYPEWRITING */}
-            {isTyping && (
-              <span className="inline-block w-1.5 h-4 bg-[#E36427] ml-0.5 animate-pulse align-middle" />
-            )}
-
-            {/* HELPER HINT AT BOTTOM OF BOX */}
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-[10px] text-zinc-500">
-                Tap anywhere above to edit or add details
-              </span>
-
-              {isUserEdited && (
-                <span className="text-[10px] text-[#FFA575] font-semibold">
-                  Customized
-                </span>
-              )}
-            </div>
           </div>
-        </div>
-      </div>
 
-      {/* ========================================================= */}
-      {/* BOTTOM ACTIONS: 1-TAP COPY & OPEN GOOGLE + FOOTER */}
-      {/* ========================================================= */}
-      <div className="w-full pt-2">
-        {/* FLOATING TOAST UPON COPY */}
-        {copied && (
-          <div className="fixed bottom-24 left-1/2 -translate-x-1/2 bg-[#16A34A] border border-[#86EFAC]/40 text-white px-5 py-2.5 rounded-full font-bold text-xs shadow-2xl flex items-center gap-2 animate-bounce z-50 whitespace-nowrap">
-            <Check className="w-4 h-4 stroke-[3]" />
-            <span>
-              {isDemo
-                ? "Review copied! (Demo — no redirect)"
-                : "Review copied! Opening Google Maps..."}
+          <div className="mt-2 flex items-center justify-between gap-3 border-t border-line pt-3">
+            <span className="flex items-center gap-2 text-xs text-ink-500">
+              {isTyping && (
+                <span className="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-gold" aria-hidden="true" />
+              )}
+              Tap anywhere above to edit or add details
             </span>
+            {isUserEdited && (
+              <span className="pill pill-gold animate-fade">Customized</span>
+            )}
+          </div>
+        </section>
+
+        {/* COPY TOAST */}
+        {copied && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center px-4">
+            <div
+              role="status"
+              className="flex animate-rise items-center gap-2 rounded-full bg-ink px-4 py-2.5 text-[13px] font-medium text-white shadow-pop"
+            >
+              <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-gold">
+                <Check className="h-3 w-3 text-ink" strokeWidth={3} />
+              </span>
+              <span>
+                {isDemo
+                  ? "Review copied (demo preview)"
+                  : "Review copied — opening Google"}
+              </span>
+            </div>
           </div>
         )}
 
-        {/* PRIMARY CTA: COPY REVIEW & OPEN GOOGLE */}
-        <button
-          type="button"
-          onClick={handleCopyAndOpenGoogle}
-          disabled={!displayedReviewText.trim()}
-          className="w-full py-4 px-5 rounded-2xl bg-[#E36427] hover:bg-[#D4551A] text-white font-black text-base shadow-xl shadow-[#E36427]/30 flex items-center justify-center gap-2.5 active:scale-[0.98] transition-all duration-200 disabled:opacity-50 disabled:pointer-events-none mb-4 cursor-pointer"
-        >
-          <Copy className="w-5 h-5" />
-          <span>{isDemo ? "Copy review (Demo)" : "Copy review & open Google"}</span>
-          {!isDemo && <ExternalLink className="w-4 h-4 opacity-75 ml-0.5" />}
-        </button>
+        {/* PRIMARY ACTION: sticky on phones so it is always in reach */}
+        <div className="sticky bottom-0 z-10 -mx-5 mt-auto border-t border-line bg-white px-5 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 md:-mx-8 md:px-8 md:pb-5">
+          <button
+            type="button"
+            onClick={handleCopyAndOpenGoogle}
+            disabled={!displayedReviewText.trim()}
+            className="btn btn-primary btn-lg w-full"
+          >
+            {isDemo ? <Copy className="h-5 w-5" /> : <GoogleG className="h-5 w-5" />}
+            <span>{isDemo ? "Copy review (Demo)" : "Copy review & open Google"}</span>
+            {!isDemo && <ExternalLink className="h-4 w-4 opacity-60" />}
+          </button>
+        </div>
 
-        {/* BRANDED FOOTER: DESIGNED BY SG */}
-        <div className="flex items-center justify-center gap-2 pt-1 pb-1">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/sg-logo.png"
-            alt="SG Logo"
-            className="w-4 h-4 object-contain brightness-110"
-          />
-          <span className="text-[11px] text-zinc-400 font-semibold tracking-wide">
-            Designed by <span className="text-[#D4AF37] font-bold">SG</span>
-          </span>
+        <div className="flex justify-center pt-4 md:pt-5">
+          <DesignedBySG />
         </div>
       </div>
     </div>

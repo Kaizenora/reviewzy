@@ -19,6 +19,7 @@ import {
   ArrowDownRight,
   Minus,
 } from "lucide-react";
+import { ShopMark, Stars, GoogleG, DesignedBySG } from "@/components/ui";
 
 export default function RestaurantReportPage() {
   const params = useParams();
@@ -30,6 +31,8 @@ export default function RestaurantReportPage() {
 
   const [shop, setShop] = useState<Shop | null>(null);
   const [reviews, setReviews] = useState<GoogleReview[]>([]);
+  const [dataSource, setDataSource] = useState<"google_reviews" | "review_logs">("google_reviews");
+  const [googleIntegrationAvailable, setGoogleIntegrationAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isAuthorized, setIsAuthorized] = useState<boolean | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -71,9 +74,12 @@ export default function RestaurantReportPage() {
       const data = await res.json();
       let currentShop = data.shop;
       let currentReviews = data.reviews || [];
+      const integrationReady = Boolean(data.googleIntegrationAvailable);
+      setGoogleIntegrationAvailable(integrationReady);
+      setDataSource(data.dataSource === "review_logs" ? "review_logs" : "google_reviews");
 
-      // Auto-heal: If user reached with ?connected=true, ensure connection & seed reviews immediately
-      if (justConnected && !currentShop.googleConnected) {
+      // Auto-heal: If user reached with ?connected=true and integration is active, ensure sync
+      if (justConnected && integrationReady && !currentShop.googleConnected) {
         try {
           const syncRes = await fetch("/api/google/sync", {
             method: "POST",
@@ -99,8 +105,8 @@ export default function RestaurantReportPage() {
       setReviews(currentReviews);
       setIsAuthorized(true);
 
-      // Preload connect URL if not connected
-      if (!currentShop.googleConnected) {
+      // Preload connect URL only if Google OAuth/sync is actually configured
+      if (integrationReady && !currentShop.googleConnected) {
         fetchConnectUrl(slug, token);
       }
     } catch (err: any) {
@@ -127,6 +133,7 @@ export default function RestaurantReportPage() {
   }
 
   async function handleConnectGoogle() {
+    if (!googleIntegrationAvailable) return;
     if (connectUrl) {
       window.location.href = connectUrl;
       return;
@@ -140,13 +147,7 @@ export default function RestaurantReportPage() {
       });
       if (res.ok) {
         await loadData();
-      } else {
-        const statePayload = btoa(JSON.stringify({ slug, token }));
-        window.location.href = `/api/google/callback?state=${statePayload}&code=simulated_auth_code`;
       }
-    } catch {
-      const statePayload = btoa(JSON.stringify({ slug, token }));
-      window.location.href = `/api/google/callback?state=${statePayload}&code=simulated_auth_code`;
     } finally {
       setConnecting(false);
     }
@@ -168,7 +169,6 @@ export default function RestaurantReportPage() {
       if (!res.ok || data.error) {
         setSyncError(data.error || "Sync failed");
       } else {
-        // Reload reviews & shop status
         await loadData();
       }
     } catch (err: any) {
@@ -193,10 +193,10 @@ export default function RestaurantReportPage() {
   // 1. Loading screen
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0B0B0E] text-zinc-100 flex flex-col items-center justify-center p-6 font-sans">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 rounded-full border-2 border-[#E36427] border-t-transparent animate-spin" />
-          <p className="text-zinc-400 text-sm font-semibold">Loading official Google report...</p>
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-paper-100 p-6">
+        <div className="flex animate-fade flex-col items-center gap-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-gold" />
+          <p className="text-sm text-ink-500">Loading review report...</p>
         </div>
       </div>
     );
@@ -205,23 +205,23 @@ export default function RestaurantReportPage() {
   // 2. Scoped Access Denied screen (unguessable token security)
   if (isAuthorized === false || !shop) {
     return (
-      <div className="min-h-screen bg-[#0B0B0E] text-zinc-100 flex flex-col items-center justify-center p-6 font-sans">
-        <div className="max-w-md w-full bg-[#14141C] border border-rose-900/40 rounded-3xl p-8 text-center shadow-2xl">
-          <div className="w-14 h-14 rounded-2xl bg-rose-950/60 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto mb-4">
-            <Lock className="w-7 h-7" />
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-paper-100 p-5">
+        <div className="card w-full max-w-md animate-rise p-7 text-center sm:p-9">
+          <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-paper-100 text-ink-600">
+            <Lock className="h-5 w-5" />
           </div>
-          <h1 className="text-xl font-black text-white mb-2">Access Restricted</h1>
-          <p className="text-xs text-zinc-400 leading-relaxed mb-6">
-            This Google Review report has scoped privacy protection. You must provide a valid secret access token in the URL to view this restaurant&apos;s data.
+          <h1 className="mb-2 font-display text-xl font-semibold text-ink">Access Restricted</h1>
+          <p className="mx-auto mb-6 max-w-sm text-sm leading-relaxed text-ink-500">
+            This report has scoped privacy protection. Provide the valid access token in the URL to view this shop&apos;s data.
           </p>
-          <div className="bg-[#1B1B26] border border-[#2A2A3C] rounded-xl p-3 text-[11px] text-zinc-400 text-left mb-6">
-            <span className="font-semibold text-zinc-300 block mb-1">Expected URL format:</span>
-            <code className="text-amber-400 break-all">
-              /report/{slug || "&lt;slug&gt;"}?token=&lt;secret_token&gt;
+          <div className="panel mb-6 p-3.5 text-left text-xs">
+            <span className="mb-1.5 block font-medium text-ink-700">Expected URL format</span>
+            <code className="break-all font-mono text-gold-700">
+              /report/{slug || "<slug>"}?token=&lt;secret_token&gt;
             </code>
           </div>
-          <p className="text-[11px] text-zinc-500">
-            Please copy the private link from your Reviewzy admin panel or contact the administrator.
+          <p className="text-xs text-ink-500">
+            Copy the private report link from the admin panel to open this view.
           </p>
         </div>
       </div>
@@ -229,162 +229,195 @@ export default function RestaurantReportPage() {
   }
 
   const isConnected = Boolean(shop.googleConnected);
-  const isFirstSyncRunning = isConnected && (!shop.googleLastSyncedAt || shop.googleSyncStatus === "syncing");
-  const isSyncFailed = Boolean(shop.googleSyncStatus === "failed" || shop.googleLastError || syncError);
+  const showActivityReport = isConnected || !googleIntegrationAvailable;
+  const isFirstSyncRunning =
+    isConnected &&
+    googleIntegrationAvailable &&
+    (!shop.googleLastSyncedAt || shop.googleSyncStatus === "syncing");
+  const isSyncFailed = Boolean(
+    isConnected &&
+      googleIntegrationAvailable &&
+      (shop.googleSyncStatus === "failed" || shop.googleLastError || syncError)
+  );
   const timeZoneName = shop.timezone || "Asia/Kolkata";
 
+  const periodCards = [
+    {
+      key: "daily",
+      title: "Daily Reviews",
+      window: "Today vs Yesterday",
+      data: metrics.daily,
+      prevLabel: "yesterday",
+      equalLabel: "Equal to yesterday",
+    },
+    {
+      key: "weekly",
+      title: "Weekly Reviews",
+      window: "Last 7d vs Prior 7d",
+      data: metrics.weekly,
+      prevLabel: "prior",
+      equalLabel: "Equal to prior 7d",
+    },
+    {
+      key: "monthly",
+      title: "Monthly Reviews",
+      window: "Last 30d vs Prior 30d",
+      data: metrics.monthly,
+      prevLabel: "prior",
+      equalLabel: "Equal to prior 30d",
+    },
+  ];
+
+  const dateTabs: [DateRangeFilter, string][] = [
+    ["today", "Today"],
+    ["7d", "Last 7 Days"],
+    ["30d", "Last 30 Days"],
+    ["custom", "Custom"],
+  ];
+
   return (
-    <div className="min-h-screen bg-[#0B0B0E] text-zinc-100 py-8 px-4 sm:px-6 lg:px-8 font-sans selection:bg-[#E36427]/40">
-      <div className="max-w-5xl mx-auto">
-        {/* HEADER SECTION */}
-        <div className="bg-[#14141C] border border-[#242434] rounded-3xl p-6 sm:p-8 mb-6 shadow-xl relative overflow-hidden">
-          {/* Top Brand Stripe */}
-          <div
-            className="h-1.5 w-full absolute top-0 left-0"
-            style={{ backgroundColor: shop.brandColor || "#E36427" }}
-          />
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-            {/* Business Brand Identity */}
-            <div className="flex items-center gap-4">
-              {shop.logoUrl ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={shop.logoUrl}
-                  alt={shop.name}
-                  className="w-16 h-16 rounded-2xl object-cover border border-[#2D2D40] shadow-md flex-shrink-0"
-                />
-              ) : (
-                <div
-                  className="w-16 h-16 rounded-2xl flex items-center justify-center text-white font-extrabold text-2xl shadow-md flex-shrink-0"
-                  style={{ backgroundColor: shop.brandColor || "#E36427" }}
-                >
-                  {shop.logoLetter || shop.name.charAt(0)}
-                </div>
-              )}
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                    {shop.name}
-                  </h1>
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#1F1F2C] border border-[#2E2E42] text-zinc-300">
-                    Google Review Report
-                  </span>
-                </div>
-                <p className="text-xs text-zinc-400 mt-1">
-                  {shop.location} · <span className="text-zinc-500 font-medium">Timezone: {timeZoneName}</span>
-                </p>
+    <div className="min-h-[100dvh] bg-paper-100">
+      {/* TOP BAR */}
+      <header className="border-b border-line bg-white">
+        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-7 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
+            <ShopMark shop={shop} size="md" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate font-display text-xl font-semibold tracking-[-0.02em] text-ink sm:text-[28px]">
+                  {shop.name}
+                </h1>
+                <span className="pill pill-neutral">
+                  {dataSource === "review_logs" && !isConnected
+                    ? "Review Activity Report"
+                    : "Google Review Report"}
+                </span>
               </div>
-            </div>
-
-            {/* Sync Status & Action */}
-            <div className="flex flex-col sm:items-end gap-2">
-              <div className="flex items-center gap-2">
-                {isConnected ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-950/60 border border-emerald-500/30 text-emerald-400">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Google Connected</span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-950/60 border border-amber-500/30 text-amber-400">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    <span>Not Connected</span>
-                  </span>
-                )}
-
-                {isConnected && (
-                  <button
-                    onClick={handleSyncNow}
-                    disabled={syncing}
-                    className="bg-[#1C1C28] hover:bg-[#252538] border border-[#2E2E42] text-zinc-200 text-xs font-bold px-3.5 py-1.5 rounded-full flex items-center gap-1.5 transition-all disabled:opacity-50 active:scale-95 shadow-sm"
-                    title="Fetch latest posted reviews from Google Business Profile"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 text-[#E36427] ${syncing ? "animate-spin" : ""}`} />
-                    <span>{syncing ? "Syncing..." : "Sync Now"}</span>
-                  </button>
-                )}
-              </div>
-
-              {isConnected && shop.googleLastSyncedAt && (
-                <p className="text-[11px] text-zinc-500">
-                  Last synced:{" "}
-                  <span className="text-zinc-400 font-semibold">
-                    {formatInTimezone(shop.googleLastSyncedAt, timeZoneName)}
-                  </span>
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* JUST CONNECTED CELEBRATION */}
-        {justConnected && (
-          <div className="bg-emerald-950/50 border border-emerald-500/40 rounded-2xl p-4 mb-6 flex items-center gap-3 text-emerald-300 text-xs font-semibold shadow-md">
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0" />
-            <span>Google Business Profile successfully connected! Your official reviews are ready to view.</span>
-          </div>
-        )}
-
-        {/* STATE 1: NOT CONNECTED (Only connect step, strictly no numbers) */}
-        {!isConnected && (
-          <div className="bg-[#14141C] border border-[#28283C] rounded-3xl p-8 sm:p-12 text-center shadow-2xl mb-8">
-            <div className="w-16 h-16 rounded-3xl bg-[#1C1C28] border border-[#2D2D42] text-[#E36427] flex items-center justify-center mx-auto mb-5 shadow-lg">
-              <svg className="w-8 h-8" viewBox="0 0 48 48">
-                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-              </svg>
-            </div>
-
-            <h2 className="text-xl sm:text-2xl font-black text-white mb-2">
-              Connect Google Business Profile
-            </h2>
-            <p className="text-sm text-zinc-400 max-w-lg mx-auto leading-relaxed mb-6">
-              Connect your official Google account to view real Google review counts, average rating trends, and all verified reviews posted by customers.
-            </p>
-
-            <button
-              onClick={handleConnectGoogle}
-              disabled={connecting}
-              className="inline-flex items-center gap-2.5 px-6 py-3.5 rounded-full bg-[#E36427] hover:bg-[#D4551A] text-white font-black text-sm shadow-xl shadow-[#E36427]/30 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <span>{connecting ? "Connecting to Google..." : "Connect Google"}</span>
-              <ArrowUpRight className="w-4 h-4" />
-            </button>
-
-            <div className="mt-8 pt-6 border-t border-[#20202E] max-w-md mx-auto">
-              <p className="text-[11px] text-zinc-500">
-                🔒 Scoped to <strong>{shop.name}</strong> only. No metrics or review data will appear until authorized.
+              <p className="mt-1 truncate text-sm text-ink-500">
+                {shop.location} · {timeZoneName}
               </p>
             </div>
           </div>
+
+          <div className="flex flex-col gap-1.5 sm:items-end">
+            <div className="flex flex-wrap items-center gap-2">
+              {isConnected ? (
+                <span className="pill pill-ok">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Google Connected
+                </span>
+              ) : googleIntegrationAvailable ? (
+                <span className="pill pill-warn">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Not Connected
+                </span>
+              ) : (
+                <span className="pill pill-ok">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Reviewzy Tracking Active
+                </span>
+              )}
+
+              {shop.googleReviewUrl && (
+                <a
+                  href={shop.googleReviewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <GoogleG className="h-3.5 w-3.5" />
+                  <span>Google Page</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-ink-500" />
+                </a>
+              )}
+
+              {isConnected && googleIntegrationAvailable && (
+                <button
+                  onClick={handleSyncNow}
+                  disabled={syncing}
+                  className="btn btn-secondary btn-sm"
+                  title="Fetch latest posted reviews from Google Business Profile"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+                  <span>{syncing ? "Syncing..." : "Sync Now"}</span>
+                </button>
+              )}
+            </div>
+
+            {isConnected && shop.googleLastSyncedAt && (
+              <p className="text-xs text-ink-500">
+                Last synced:{" "}
+                <span className="font-medium text-ink-700">
+                  {formatInTimezone(shop.googleLastSyncedAt, timeZoneName)}
+                </span>
+              </p>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+        {/* JUST CONNECTED */}
+        {justConnected && (
+          <div className="mb-6 flex animate-rise items-center gap-3 rounded-2xl border border-ok-line bg-ok-bg p-4 text-sm text-ok-fg">
+            <CheckCircle2 className="h-5 w-5 flex-shrink-0" />
+            <span>Google Business Profile connected. Your reviews are ready below.</span>
+          </div>
+        )}
+
+        {/* STATE 1: NOT CONNECTED (shown ONLY when Google Business OAuth/sync is actually configured) */}
+        {!isConnected && googleIntegrationAvailable && (
+          <section className="card mb-8 animate-rise px-6 py-10 text-center sm:px-12 sm:py-14">
+            <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-white shadow-card">
+              <GoogleG className="h-7 w-7" />
+            </div>
+            <h2 className="mb-2 font-display text-xl font-semibold tracking-[-0.01em] text-ink sm:text-2xl">
+              Connect Google Business Profile
+            </h2>
+            <p className="mx-auto mb-7 max-w-lg text-sm leading-relaxed text-ink-500">
+              Connect your Google account to view real Google review counts, average rating trends, and posted customer reviews.
+            </p>
+            <button
+              onClick={handleConnectGoogle}
+              disabled={connecting}
+              className="btn btn-primary btn-md"
+            >
+              <span>{connecting ? "Connecting to Google..." : "Connect Google"}</span>
+              <ArrowUpRight className="h-4 w-4" />
+            </button>
+            <p className="mx-auto mt-10 flex max-w-md items-center justify-center gap-1.5 border-t border-line pt-6 text-xs text-ink-500">
+              <Lock className="h-3.5 w-3.5 flex-shrink-0" />
+              <span>
+                Scoped to <strong className="font-semibold text-ink-700">{shop.name}</strong> only.
+              </span>
+            </p>
+          </section>
         )}
 
         {/* STATE 2: FIRST SYNC RUNNING */}
         {isConnected && isFirstSyncRunning && (
-          <div className="bg-[#14141C] border border-[#28283C] rounded-3xl p-10 text-center shadow-xl mb-8 animate-pulse">
-            <div className="w-12 h-12 rounded-full border-3 border-[#E36427] border-t-transparent animate-spin mx-auto mb-4" />
-            <h2 className="text-lg font-bold text-white mb-1.5">
+          <section className="card mb-8 animate-rise px-6 py-12 text-center">
+            <div className="mx-auto mb-5 h-9 w-9 animate-spin rounded-full border-2 border-line border-t-gold" />
+            <h2 className="mb-1.5 font-display text-lg font-semibold text-ink">
               First Google Review Sync in Progress
             </h2>
-            <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
-              We are connecting to your Google Business Profile and retrieving your posted reviews. This usually takes 15–30 seconds.
+            <p className="mx-auto max-w-md text-sm leading-relaxed text-ink-500">
+              Connecting to your Google Business Profile and retrieving posted reviews.
             </p>
-          </div>
+          </section>
         )}
 
-        {/* STATE 4 (ALERT): SYNC FAILED BANNER */}
+        {/* SYNC FAILED */}
         {isConnected && isSyncFailed && (
-          <div className="bg-rose-950/40 border border-rose-500/40 rounded-2xl p-4 sm:p-5 mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="mb-6 flex animate-rise flex-col items-start justify-between gap-4 rounded-2xl border border-bad-line bg-bad-bg p-4 sm:flex-row sm:items-center sm:p-5">
             <div className="flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-rose-400 flex-shrink-0 mt-0.5" />
+              <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-bad-fg" />
               <div>
-                <h3 className="text-sm font-bold text-rose-200">Google Sync Failed</h3>
-                <p className="text-xs text-rose-300/80 mt-0.5">
+                <h3 className="font-sans text-sm font-semibold text-bad-fg">Google Sync Failed</h3>
+                <p className="mt-0.5 text-sm text-ink-700">
                   {syncError || shop.googleLastError || "Unable to sync with Google Business Profile."}
                 </p>
-                <p className="text-[11px] text-zinc-400 mt-1">
+                <p className="mt-1 text-xs text-ink-500">
                   Last successful sync:{" "}
                   {shop.googleLastSyncedAt
                     ? formatInTimezone(shop.googleLastSyncedAt, timeZoneName)
@@ -392,203 +425,116 @@ export default function RestaurantReportPage() {
                 </p>
               </div>
             </div>
-
             <div className="flex items-center gap-2 self-end sm:self-center">
-              <button
-                onClick={handleSyncNow}
-                disabled={syncing}
-                className="text-xs font-bold bg-[#1C1C26] hover:bg-[#252538] border border-[#303046] text-white px-3.5 py-1.5 rounded-full transition-colors"
-              >
+              <button onClick={handleSyncNow} disabled={syncing} className="btn btn-secondary btn-sm">
                 {syncing ? "Retrying..." : "Retry Sync"}
               </button>
-              <a
-                href={connectUrl || `/api/google/callback?state=${btoa(JSON.stringify({ slug: shop.slug, token }))}&code=simulated_auth_code`}
-                className="text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white px-3.5 py-1.5 rounded-full transition-colors"
-              >
-                Reconnect Google
-              </a>
+              {connectUrl && (
+                <a href={connectUrl} className="btn btn-secondary btn-sm">
+                  Reconnect Google
+                </a>
+              )}
             </div>
           </div>
         )}
 
-        {/* METRICS & REVIEWS (Shown when connected and first sync has finished) */}
-        {isConnected && !isFirstSyncRunning && (
+        {/* METRICS & REVIEWS */}
+        {showActivityReport && !isFirstSyncRunning && (
           <>
-            {/* COMPARISON METRIC CARDS (Daily / Weekly / Monthly in restaurant's timezone) */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-              {/* 1. DAILY COUNT: Today-so-far vs Yesterday-so-far */}
-              <div className="bg-[#14141C] border border-[#242434] rounded-2xl p-5 shadow-md flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-400">
-                    Daily Reviews
-                  </span>
-                  <span className="text-[10px] text-zinc-500 font-medium">
-                    Today so far vs Yesterday
-                  </span>
-                </div>
-                <div className="flex items-baseline gap-2 mb-2">
-                  <span className="text-3xl font-black text-white">
-                    {metrics.daily.currentCount}
-                  </span>
-                  <span className="text-xs text-zinc-400">
-                    vs {metrics.daily.previousCount} yesterday
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs font-bold">
-                  {metrics.daily.diff > 0 ? (
-                    <span className="text-emerald-400 flex items-center gap-0.5">
-                      <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" />
-                      +{metrics.daily.diff} ({metrics.daily.percentageChange}%)
+            {/* PERIOD COMPARISON */}
+            <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {periodCards.map((c, i) => (
+                <div
+                  key={c.key}
+                  className="card animate-rise p-5"
+                  style={{ animationDelay: `${i * 50}ms` }}
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-sm font-medium text-ink-700">{c.title}</span>
+                    <span className="text-right text-[11px] text-ink-500">{c.window}</span>
+                  </div>
+                  <div className="mt-4 flex items-baseline gap-2">
+                    <span className="tabular font-display text-[34px] font-semibold leading-none tracking-[-0.02em] text-ink">
+                      {c.data.currentCount}
                     </span>
-                  ) : metrics.daily.diff < 0 ? (
-                    <span className="text-rose-400 flex items-center gap-0.5">
-                      <ArrowDownRight className="w-3.5 h-3.5 stroke-[2.5]" />
-                      {metrics.daily.diff} ({metrics.daily.percentageChange}%)
+                    <span className="tabular text-sm text-ink-500">
+                      vs {c.data.previousCount} {c.prevLabel}
                     </span>
-                  ) : (
-                    <span className="text-zinc-400 flex items-center gap-0.5">
-                      <Minus className="w-3.5 h-3.5" />
-                      Equal to yesterday
-                    </span>
-                  )}
+                  </div>
+                  <div className="mt-4 text-[13px] font-medium">
+                    {c.data.diff > 0 ? (
+                      <span className="tabular inline-flex items-center gap-1 text-ok-fg">
+                        <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.5} />
+                        +{c.data.diff} ({c.data.percentageChange}%)
+                      </span>
+                    ) : c.data.diff < 0 ? (
+                      <span className="tabular inline-flex items-center gap-1 text-bad-fg">
+                        <ArrowDownRight className="h-3.5 w-3.5" strokeWidth={2.5} />
+                        {c.data.diff} ({c.data.percentageChange}%)
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-ink-500">
+                        <Minus className="h-3.5 w-3.5" />
+                        {c.equalLabel}
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-
-              {/* 2. WEEKLY COUNT: Last 7 days vs Previous 7 days */}
-              <div className="bg-[#14141C] border border-[#242434] rounded-2xl p-5 shadow-md flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-400">
-                    Weekly Reviews
-                  </span>
-                  <span className="text-[10px] text-zinc-500 font-medium">
-                    Last 7d vs Prior 7d
-                  </span>
-                </div>
-                <div className="flex items-baseline gap-2 mb-2">
-                  <span className="text-3xl font-black text-white">
-                    {metrics.weekly.currentCount}
-                  </span>
-                  <span className="text-xs text-zinc-400">
-                    vs {metrics.weekly.previousCount} prior
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs font-bold">
-                  {metrics.weekly.diff > 0 ? (
-                    <span className="text-emerald-400 flex items-center gap-0.5">
-                      <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" />
-                      +{metrics.weekly.diff} ({metrics.weekly.percentageChange}%)
-                    </span>
-                  ) : metrics.weekly.diff < 0 ? (
-                    <span className="text-rose-400 flex items-center gap-0.5">
-                      <ArrowDownRight className="w-3.5 h-3.5 stroke-[2.5]" />
-                      {metrics.weekly.diff} ({metrics.weekly.percentageChange}%)
-                    </span>
-                  ) : (
-                    <span className="text-zinc-400 flex items-center gap-0.5">
-                      <Minus className="w-3.5 h-3.5" />
-                      Equal to prior 7d
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* 3. MONTHLY COUNT: Last 30 days vs Previous 30 days */}
-              <div className="bg-[#14141C] border border-[#242434] rounded-2xl p-5 shadow-md flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-400">
-                    Monthly Reviews
-                  </span>
-                  <span className="text-[10px] text-zinc-500 font-medium">
-                    Last 30d vs Prior 30d
-                  </span>
-                </div>
-                <div className="flex items-baseline gap-2 mb-2">
-                  <span className="text-3xl font-black text-white">
-                    {metrics.monthly.currentCount}
-                  </span>
-                  <span className="text-xs text-zinc-400">
-                    vs {metrics.monthly.previousCount} prior
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs font-bold">
-                  {metrics.monthly.diff > 0 ? (
-                    <span className="text-emerald-400 flex items-center gap-0.5">
-                      <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" />
-                      +{metrics.monthly.diff} ({metrics.monthly.percentageChange}%)
-                    </span>
-                  ) : metrics.monthly.diff < 0 ? (
-                    <span className="text-rose-400 flex items-center gap-0.5">
-                      <ArrowDownRight className="w-3.5 h-3.5 stroke-[2.5]" />
-                      {metrics.monthly.diff} ({metrics.monthly.percentageChange}%)
-                    </span>
-                  ) : (
-                    <span className="text-zinc-400 flex items-center gap-0.5">
-                      <Minus className="w-3.5 h-3.5" />
-                      Equal to prior 30d
-                    </span>
-                  )}
-                </div>
-              </div>
+              ))}
             </div>
 
-            {/* AVERAGE RATING & TREND SUMMARY */}
-            <div className="bg-[#14141C] border border-[#242434] rounded-2xl p-6 mb-6 shadow-md">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+            {/* AVERAGE RATING */}
+            <section className="card mb-8 animate-rise p-5 [animation-delay:150ms] sm:p-6">
+              <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
                 <div>
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-400 block mb-1">
-                    Google Average Rating
+                  <span className="mb-2 block text-sm font-medium text-ink-700">
+                    {dataSource === "review_logs" ? "Average Customer Draft Rating" : "Google Average Rating"}
                   </span>
-                  <div className="flex items-center gap-3">
-                    <span className="text-4xl font-black text-white tracking-tight">
+                  <div className="flex items-center gap-4">
+                    <span className="tabular font-display text-5xl font-semibold leading-none tracking-[-0.03em] text-ink">
                       {metrics.ratingMetrics.averageRating > 0
                         ? metrics.ratingMetrics.averageRating.toFixed(1)
                         : "0.0"}
                     </span>
                     <div>
-                      <div className="flex items-center gap-1 text-[#FBBF24]">
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <Star
-                            key={star}
-                            className={`w-4 h-4 ${
-                              star <= Math.round(metrics.ratingMetrics.averageRating)
-                                ? "fill-[#FBBF24] text-[#FBBF24]"
-                                : "text-zinc-600"
-                            }`}
-                          />
-                        ))}
-                      </div>
-                      <p className="text-[11px] text-zinc-400 font-medium mt-0.5">
-                        Based on {metrics.ratingMetrics.totalCount} Google reviews in selected period
+                      <Stars value={Math.round(metrics.ratingMetrics.averageRating)} className="h-4 w-4" />
+                      <p className="mt-1 text-xs text-ink-500">
+                        Based on {metrics.ratingMetrics.totalCount}{" "}
+                        {dataSource === "review_logs"
+                          ? metrics.ratingMetrics.totalCount === 1
+                            ? "customer draft"
+                            : "customer drafts"
+                          : metrics.ratingMetrics.totalCount === 1
+                          ? "Google review"
+                          : "Google reviews"}{" "}
+                        in selected period
                       </p>
                     </div>
                   </div>
                 </div>
 
-                {/* Rating Trend vs Prior Equal-Length Period */}
                 {metrics.ratingMetrics.previousAverageRating !== null && (
-                  <div className="bg-[#1A1A26] border border-[#2A2A3E] rounded-xl px-4 py-2.5 text-xs">
-                    <span className="text-zinc-400 block text-[10px] font-bold uppercase tracking-wider">
-                      Rating Trend
-                    </span>
-                    <div className="flex items-center gap-1.5 mt-0.5 font-bold">
+                  <div className="panel px-4 py-3">
+                    <span className="block text-xs text-ink-500">Rating Trend</span>
+                    <div className="mt-0.5 text-sm font-medium">
                       {metrics.ratingMetrics.ratingDiff !== null && metrics.ratingMetrics.ratingDiff > 0 ? (
-                        <span className="text-emerald-400 flex items-center">
-                          +{metrics.ratingMetrics.ratingDiff.toFixed(1)} ★ vs prior period
+                        <span className="tabular text-ok-fg">
+                          +{metrics.ratingMetrics.ratingDiff.toFixed(1)} <Star className="-mt-0.5 inline h-3 w-3 fill-current" strokeWidth={1.5} /> vs prior period
                         </span>
                       ) : metrics.ratingMetrics.ratingDiff !== null && metrics.ratingMetrics.ratingDiff < 0 ? (
-                        <span className="text-rose-400 flex items-center">
-                          {metrics.ratingMetrics.ratingDiff.toFixed(1)} ★ vs prior period
+                        <span className="tabular text-bad-fg">
+                          {metrics.ratingMetrics.ratingDiff.toFixed(1)} <Star className="-mt-0.5 inline h-3 w-3 fill-current" strokeWidth={1.5} /> vs prior period
                         </span>
                       ) : (
-                        <span className="text-zinc-400">Stable vs prior period</span>
+                        <span className="text-ink-600">Stable vs prior period</span>
                       )}
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Star breakdown bar */}
-              <div className="grid grid-cols-5 gap-2 mt-5 pt-4 border-t border-[#20202E]">
+              {/* Star breakdown */}
+              <div className="mt-6 space-y-2.5 border-t border-line pt-5">
                 {[5, 4, 3, 2, 1].map((s) => {
                   const count = metrics.ratingMetrics.starCounts[s] || 0;
                   const pct =
@@ -596,206 +542,151 @@ export default function RestaurantReportPage() {
                       ? Math.round((count / metrics.ratingMetrics.totalCount) * 100)
                       : 0;
                   return (
-                    <div key={s} className="bg-[#181824] rounded-xl p-2.5 border border-[#242434] text-center">
-                      <div className="flex items-center justify-center gap-1 text-[#FBBF24] text-xs font-bold">
-                        <span>{s}</span>
-                        <Star className="w-3 h-3 fill-[#FBBF24]" />
+                    <div key={s} className="flex items-center gap-3 text-sm">
+                      <span className="tabular flex w-8 items-center gap-1 font-medium text-ink-700">
+                        {s}
+                        <Star className="h-3 w-3 fill-gold text-gold" strokeWidth={1.5} />
+                      </span>
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-paper-200">
+                        <div
+                          className="h-full rounded-full bg-gold transition-[width] duration-200 ease-out"
+                          style={{ width: `${pct}%` }}
+                        />
                       </div>
-                      <p className="text-sm font-bold text-white mt-1">{count}</p>
-                      <p className="text-[10px] text-zinc-500 font-medium">{pct}%</p>
+                      <span className="tabular w-8 text-right font-medium text-ink">{count}</span>
+                      <span className="tabular w-10 text-right text-xs text-ink-500">{pct}%</span>
                     </div>
                   );
                 })}
               </div>
-            </div>
+            </section>
 
-            {/* FILTERS TOOLBAR */}
-            <div className="bg-[#14141C] border border-[#242434] rounded-2xl p-4 mb-6 shadow-md flex flex-wrap items-center justify-between gap-4">
-              {/* Date Filter Tabs */}
-              <div className="flex items-center gap-1 bg-[#1A1A26] p-1 rounded-xl border border-[#28283C] text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setDateFilter("today")}
-                  className={`px-3 py-1.5 rounded-lg transition-all ${
-                    dateFilter === "today"
-                      ? "bg-[#E36427] text-white shadow-sm font-bold"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDateFilter("7d")}
-                  className={`px-3 py-1.5 rounded-lg transition-all ${
-                    dateFilter === "7d"
-                      ? "bg-[#E36427] text-white shadow-sm font-bold"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Last 7 Days
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDateFilter("30d")}
-                  className={`px-3 py-1.5 rounded-lg transition-all ${
-                    dateFilter === "30d"
-                      ? "bg-[#E36427] text-white shadow-sm font-bold"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Last 30 Days
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDateFilter("custom")}
-                  className={`px-3 py-1.5 rounded-lg transition-all ${
-                    dateFilter === "custom"
-                      ? "bg-[#E36427] text-white shadow-sm font-bold"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Custom
-                </button>
-              </div>
-
-              {/* Star Rating Filter */}
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-zinc-400 font-medium">Rating:</span>
-                <select
-                  value={starFilter}
-                  onChange={(e) => setStarFilter(e.target.value as StarRatingFilter)}
-                  className="bg-[#1A1A26] border border-[#28283C] text-zinc-200 text-xs font-bold rounded-xl px-3 py-1.5 outline-none focus:border-[#E36427]"
-                >
-                  <option value="all">All Stars</option>
-                  <option value="5">5 Stars only</option>
-                  <option value="4">4 Stars only</option>
-                  <option value="3">3 Stars only</option>
-                  <option value="2">2 Stars only</option>
-                  <option value="1">1 Star only</option>
-                </select>
-              </div>
-
-              {/* Custom Date Inputs */}
-              {dateFilter === "custom" && (
-                <div className="w-full flex items-center gap-2 pt-2 border-t border-[#20202E] text-xs">
-                  <span className="text-zinc-400 font-medium">From:</span>
-                  <input
-                    type="date"
-                    value={customStart}
-                    onChange={(e) => setCustomStart(e.target.value)}
-                    className="bg-[#1A1A26] border border-[#28283C] text-zinc-200 rounded-lg px-2.5 py-1 text-xs outline-none focus:border-[#E36427]"
-                  />
-                  <span className="text-zinc-400 font-medium">To:</span>
-                  <input
-                    type="date"
-                    value={customEnd}
-                    onChange={(e) => setCustomEnd(e.target.value)}
-                    className="bg-[#1A1A26] border border-[#28283C] text-zinc-200 rounded-lg px-2.5 py-1 text-xs outline-none focus:border-[#E36427]"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* FULL REVIEW LIST (Newest First) */}
-            <div className="bg-[#14141C] border border-[#242434] rounded-2xl p-6 shadow-md mb-8">
-              <div className="flex items-center justify-between mb-4 pb-3 border-b border-[#20202E]">
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <span>Google Reviews</span>
-                  <span className="text-xs bg-[#1F1F2C] border border-[#2E2E42] text-zinc-400 px-2 py-0.5 rounded-full font-semibold">
-                    {metrics.filteredReviews.length}
-                  </span>
+            {/* REVIEWS: FILTERS + LIST */}
+            <section className="card mb-10 animate-rise overflow-hidden [animation-delay:200ms]">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4 sm:px-6">
+                <h3 className="flex items-center gap-2 font-display text-base font-semibold text-ink">
+                  <span>{dataSource === "review_logs" ? "Customer Review Drafts" : "Google Reviews"}</span>
+                  <span className="pill pill-neutral tabular">{metrics.filteredReviews.length}</span>
                 </h3>
-                <span className="text-[11px] text-zinc-500 font-medium">
-                  Showing newest first
-                </span>
+                <span className="text-xs text-ink-500">Showing newest first</span>
               </div>
 
-              {/* STATE 3: ZERO REVIEWS IN PERIOD (Plain zero, never fake or sample data) */}
+              {/* Filters */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-paper-50 px-4 py-3.5 sm:px-6">
+                <div className="w-full overflow-x-auto sm:w-auto">
+                  <div className="segmented w-max" role="group" aria-label="Date range">
+                    {dateTabs.map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={dateFilter === value}
+                        onClick={() => setDateFilter(value)}
+                        className={`segment whitespace-nowrap ${dateFilter === value ? "segment-active" : ""}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-sm text-ink-500">
+                  <span>Rating:</span>
+                  <select
+                    value={starFilter}
+                    onChange={(e) => setStarFilter(e.target.value as StarRatingFilter)}
+                    className="input h-10 w-auto cursor-pointer pr-8 font-medium"
+                  >
+                    <option value="all">All Stars</option>
+                    <option value="5">5 Stars only</option>
+                    <option value="4">4 Stars only</option>
+                    <option value="3">3 Stars only</option>
+                    <option value="2">2 Stars only</option>
+                    <option value="1">1 Star only</option>
+                  </select>
+                </label>
+
+                {dateFilter === "custom" && (
+                  <div className="flex w-full animate-fade flex-wrap items-center gap-2 text-sm">
+                    <span className="text-ink-500">From:</span>
+                    <input
+                      type="date"
+                      aria-label="Start date"
+                      value={customStart}
+                      onChange={(e) => setCustomStart(e.target.value)}
+                      className="input h-10 w-auto"
+                    />
+                    <span className="text-ink-500">To:</span>
+                    <input
+                      type="date"
+                      aria-label="End date"
+                      value={customEnd}
+                      onChange={(e) => setCustomEnd(e.target.value)}
+                      className="input h-10 w-auto"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* List */}
               {metrics.filteredReviews.length === 0 ? (
-                <div className="py-12 text-center text-zinc-500">
-                  <p className="text-sm font-bold text-zinc-400 mb-1">0 reviews in this period</p>
-                  <p className="text-xs">
-                    No verified Google reviews were posted during the selected timeframe.
+                <div className="px-6 py-14 text-center">
+                  <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-line bg-paper-100">
+                    <Star className="h-5 w-5 text-ink-500" strokeWidth={1.5} />
+                  </div>
+                  <p className="mb-1 text-sm font-medium text-ink">0 reviews in this period</p>
+                  <p className="text-sm text-ink-500">
+                    No {dataSource === "review_logs" ? "customer drafts" : "Google reviews"} were recorded during the selected timeframe.
                   </p>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <ul className="divide-y divide-line">
                   {metrics.filteredReviews.map((r) => (
-                    <div
+                    <li
                       key={r.id || r.googleReviewId}
-                      className="bg-[#181824] border border-[#242434] rounded-xl p-4 hover:border-[#303046] transition-colors"
+                      className="px-5 py-5 transition-colors duration-200 hover:bg-paper-50 sm:px-6"
                     >
-                      <div className="flex items-start justify-between gap-3 mb-2">
-                        <div className="flex items-center gap-2.5">
+                      <div className="mb-2.5 flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
                           {r.authorPhotoUrl ? (
                             /* eslint-disable-next-line @next/next/no-img-element */
                             <img
                               src={r.authorPhotoUrl}
                               alt={r.authorName}
-                              className="w-8 h-8 rounded-full object-cover border border-[#2E2E40]"
+                              className="h-9 w-9 rounded-full border border-line object-cover"
                             />
                           ) : (
-                            <div className="w-8 h-8 rounded-full bg-[#2A2A3C] text-zinc-300 font-bold text-xs flex items-center justify-center border border-[#343448]">
+                            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-paper-200 text-sm font-semibold text-ink-700">
                               {r.authorName.charAt(0).toUpperCase() || "G"}
                             </div>
                           )}
-                          <div>
-                            <h4 className="text-xs font-bold text-white leading-tight">
-                              {r.authorName}
-                            </h4>
-                            <span className="text-[10px] text-zinc-500">
+                          <div className="min-w-0">
+                            <h4 className="truncate text-sm font-semibold text-ink">{r.authorName}</h4>
+                            <span className="text-xs text-ink-500">
                               {formatInTimezone(r.postedAt, timeZoneName)}
                             </span>
                           </div>
                         </div>
-
-                        {/* Stars */}
-                        <div className="flex items-center gap-0.5 text-[#FBBF24]">
-                          {[1, 2, 3, 4, 5].map((s) => (
-                            <Star
-                              key={s}
-                              className={`w-3.5 h-3.5 ${
-                                s <= r.stars
-                                  ? "fill-[#FBBF24] text-[#FBBF24]"
-                                  : "text-zinc-700"
-                              }`}
-                            />
-                          ))}
-                        </div>
+                        <Stars value={r.stars} className="h-3.5 w-3.5" />
                       </div>
-
-                      {/* Review text */}
-                      <p className="text-xs text-zinc-300 leading-relaxed font-normal whitespace-pre-wrap">
+                      <p className="max-w-[70ch] whitespace-pre-wrap text-sm leading-relaxed text-ink-700">
                         {r.text || (
-                          <span className="italic text-zinc-500">(No written comment provided with rating)</span>
+                          <span className="italic text-ink-500">(No written comment provided with rating)</span>
                         )}
                       </p>
-                    </div>
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
-            </div>
+            </section>
           </>
         )}
 
-        {/* FOOTER: DESIGNED BY SG */}
-        <div className="pt-4 pb-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500 font-medium border-t border-[#20202E]">
-          <p>Official Google Business Profile Integration · Powered by Reviewzy</p>
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#15151D] border border-[#2B2B3C] shadow-sm">
-            <span className="text-[10px] font-bold tracking-wider uppercase text-zinc-400">
-              Designed by
-            </span>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/sg-logo.png"
-              alt="SG Logo"
-              className="h-4 w-auto object-contain"
-            />
-            <span className="text-[#D4AF37] font-bold text-xs">SG</span>
-          </div>
-        </div>
-      </div>
+        {/* FOOTER */}
+        <footer className="flex flex-col items-center justify-between gap-3 border-t border-line pb-2 pt-6 text-xs text-ink-500 sm:flex-row">
+          <p className="text-center sm:text-left">Powered by Reviewzy</p>
+          <DesignedBySG />
+        </footer>
+      </main>
     </div>
   );
 }
