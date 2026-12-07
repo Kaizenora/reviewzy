@@ -275,13 +275,13 @@ export function LuxuryQrCard({
           </div>
         </div>
 
-        {/* Space reserved for Bottom Diamond Divider (at y=842 / 1050 = 80.2%) */}
+        {/* Space reserved for Bottom Diamond Divider (at y=846 / 1050 = 80.6%) */}
         <div className="mt-auto flex flex-col items-center" style={{ paddingBottom: "8.2%" }}>
           <p
             className="whitespace-nowrap font-serif italic leading-tight"
-            style={{ fontSize: "3.2cqw", color: p.italic }}
+            style={{ fontSize: "2.7cqw", color: p.italic }}
           >
-            Review without typing
+            Review smartly in less than 10 seconds
           </p>
           <p
             className="mt-[1.3cqw] font-sans font-medium tracking-[0.06em]"

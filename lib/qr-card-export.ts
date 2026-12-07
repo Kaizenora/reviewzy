@@ -488,10 +488,20 @@ export async function renderLuxuryQrCardCanvas(
   drawDiamond(ctx, 370, 846, 7, 7);
   ctx.restore();
 
-  // 11. Tagline "Review without typing" + "powered by Reviewzy"
+  // 11. Tagline "Review smartly in less than 10 seconds" + "powered by Reviewzy"
+  const taglineText = "Review smartly in less than 10 seconds";
+  const fittedTagline = fitTextBlock(
+    ctx,
+    taglineText,
+    23,
+    15,
+    480,
+    1,
+    (sz) => `italic 400 ${sz}px ${serifFont}`
+  );
   ctx.fillStyle = p.italic;
-  ctx.font = `italic 400 24px ${serifFont}`;
-  ctx.fillText("Review without typing", 370, 892);
+  ctx.font = `italic 400 ${fittedTagline.fontSize}px ${serifFont}`;
+  ctx.fillText(taglineText, 370, 892);
 
   ctx.fillStyle = p.powered;
   ctx.font = `500 15px ${sansFont}`;
